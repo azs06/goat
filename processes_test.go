@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -48,11 +49,11 @@ func waitForBackground(t *testing.T, want int) {
 }
 
 func TestProcessesCommandListsAndStopsWhatGoatLeftRunning(t *testing.T) {
-	cfg := seamConfig(t, newFakeAnthropic(t).provider(true))
-	withColor(t, false)
+	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
+	testutil.WithColor(t, false)
 	t.Cleanup(func() { workspace.StopAllBackground() })
 
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := commandProcesses(context.Background(), cfg, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +70,7 @@ func TestProcessesCommandListsAndStopsWhatGoatLeftRunning(t *testing.T) {
 	}
 
 	// Without a terminal, /ps lists them, with their processes, for /ps stop.
-	out = captureStdout(t, func() {
+	out = testutil.CaptureStdout(t, func() {
 		if err := commandProcesses(context.Background(), cfg, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +92,7 @@ func TestProcessesCommandListsAndStopsWhatGoatLeftRunning(t *testing.T) {
 
 	// By its group ID, which does not shift when another command exits.
 	secondGroup := strconv.Itoa(workspace.BackgroundGroups()[1].PGID)
-	out = captureStdout(t, func() {
+	out = testutil.CaptureStdout(t, func() {
 		if err := commandProcesses(context.Background(), cfg, []string{"stop", secondGroup}); err != nil {
 			t.Fatal(err)
 		}

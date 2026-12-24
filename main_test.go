@@ -11,44 +11,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
-
-	"github.com/azs06/goat/internal/provider"
 )
 
+// chdirForTest makes dir the working directory for the rest of the test, with no
+// conversation going on in it.
 func chdirForTest(t *testing.T, dir string) {
 	t.Helper()
-
-	previousDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("get working dir: %v", err)
-	}
-
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("change working dir: %v", err)
-	}
-
-	previousConversationID := activeConversationID
+	testutil.Chdir(t, dir)
+	previous := activeConversationID
 	activeConversationID = ""
-	t.Cleanup(func() {
-		activeConversationID = previousConversationID
-		if err := os.Chdir(previousDir); err != nil {
-			t.Fatalf("restore working dir: %v", err)
-		}
-	})
-}
-
-func mustResponseOutputItemUnion(t *testing.T, raw string) responses.ResponseOutputItemUnion {
-	t.Helper()
-
-	var item responses.ResponseOutputItemUnion
-	if err := json.Unmarshal([]byte(raw), &item); err != nil {
-		t.Fatalf("unmarshal response output item: %v", err)
-	}
-
-	return item
+	t.Cleanup(func() { activeConversationID = previous })
 }
 
 func TestSendPromptStreamContinuesThroughToolCallRounds(t *testing.T) {
@@ -59,19 +36,19 @@ func TestSendPromptStreamContinuesThroughToolCallRounds(t *testing.T) {
 		{
 			ID: "resp-1",
 			Output: []responses.ResponseOutputItemUnion{
-				mustResponseOutputItemUnion(t, `{"type":"function_call","name":"read_dir","call_id":"call-1","arguments":"{\"path\":\".\"}"}`),
+				testutil.OutputItem(t, `{"type":"function_call","name":"read_dir","call_id":"call-1","arguments":"{\"path\":\".\"}"}`),
 			},
 		},
 		{
 			ID: "resp-2",
 			Output: []responses.ResponseOutputItemUnion{
-				mustResponseOutputItemUnion(t, `{"type":"function_call","name":"read_dir","call_id":"call-2","arguments":"{\"path\":\".\"}"}`),
+				testutil.OutputItem(t, `{"type":"function_call","name":"read_dir","call_id":"call-2","arguments":"{\"path\":\".\"}"}`),
 			},
 		},
 		{
 			ID: "resp-3",
 			Output: []responses.ResponseOutputItemUnion{
-				mustResponseOutputItemUnion(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]}`),
+				testutil.OutputItem(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]}`),
 			},
 		},
 	}
@@ -146,7 +123,7 @@ func TestSendPromptStreamWritesConversationHistory(t *testing.T) {
 		return &responses.Response{
 			ID: "resp-history",
 			Output: []responses.ResponseOutputItemUnion{
-				mustResponseOutputItemUnion(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"History saved."}]}`),
+				testutil.OutputItem(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"History saved."}]}`),
 			},
 		}, false, nil
 	}
@@ -159,7 +136,7 @@ func TestSendPromptStreamWritesConversationHistory(t *testing.T) {
 		t.Fatalf("expected resp-history, got %q", conv.conversation.ResponseID)
 	}
 
-	historyData, err := os.ReadFile(filepath.Join(statePath(t, ""), "history.jsonl"))
+	historyData, err := os.ReadFile(filepath.Join(testutil.StatePath(t, ""), "history.jsonl"))
 	if err != nil {
 		t.Fatalf("read history file: %v", err)
 	}
@@ -197,7 +174,7 @@ func TestSendPromptStreamRetriesRateLimitErrors(t *testing.T) {
 		return &responses.Response{
 			ID: "resp-after-retry",
 			Output: []responses.ResponseOutputItemUnion{
-				mustResponseOutputItemUnion(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Recovered."}]}`),
+				testutil.OutputItem(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Recovered."}]}`),
 			},
 		}, false, nil
 	}
@@ -321,13 +298,13 @@ func TestSendPromptStreamTruncatesLargeRunBashToolOutputForModel(t *testing.T) {
 		{
 			ID: "resp-1",
 			Output: []responses.ResponseOutputItemUnion{
-				mustResponseOutputItemUnion(t, fmt.Sprintf(`{"type":"function_call","name":"run_bash","call_id":"call-1","arguments":%q}`, string(argumentsJSON))),
+				testutil.OutputItem(t, fmt.Sprintf(`{"type":"function_call","name":"run_bash","call_id":"call-1","arguments":%q}`, string(argumentsJSON))),
 			},
 		},
 		{
 			ID: "resp-2",
 			Output: []responses.ResponseOutputItemUnion{
-				mustResponseOutputItemUnion(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]}`),
+				testutil.OutputItem(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]}`),
 			},
 		},
 	}
@@ -393,7 +370,7 @@ func TestSendPromptStreamKeepsUnansweredToolOutputsWhenFollowupFails(t *testing.
 			return &responses.Response{
 				ID: "resp-tool-round",
 				Output: []responses.ResponseOutputItemUnion{
-					mustResponseOutputItemUnion(t, fmt.Sprintf(`{"type":"function_call","name":"read_dir","call_id":"call-1","arguments":%q}`, string(argumentsJSON))),
+					testutil.OutputItem(t, fmt.Sprintf(`{"type":"function_call","name":"read_dir","call_id":"call-1","arguments":%q}`, string(argumentsJSON))),
 				},
 			}, false, nil
 		case 2:
@@ -402,7 +379,7 @@ func TestSendPromptStreamKeepsUnansweredToolOutputsWhenFollowupFails(t *testing.
 			return &responses.Response{
 				ID: "resp-recovered",
 				Output: []responses.ResponseOutputItemUnion{
-					mustResponseOutputItemUnion(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Recovered."}]}`),
+					testutil.OutputItem(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Recovered."}]}`),
 				},
 			}, false, nil
 		}
@@ -456,8 +433,8 @@ func TestSendPromptStreamAnswersRemainingCallsWhenInterrupted(t *testing.T) {
 		return &responses.Response{
 			ID: "resp-calls",
 			Output: []responses.ResponseOutputItemUnion{
-				mustResponseOutputItemUnion(t, `{"type":"function_call","name":"read_dir","call_id":"call-1","arguments":"{\"path\":\".\"}"}`),
-				mustResponseOutputItemUnion(t, `{"type":"function_call","name":"read_dir","call_id":"call-2","arguments":"{\"path\":\".\"}"}`),
+				testutil.OutputItem(t, `{"type":"function_call","name":"read_dir","call_id":"call-1","arguments":"{\"path\":\".\"}"}`),
+				testutil.OutputItem(t, `{"type":"function_call","name":"read_dir","call_id":"call-2","arguments":"{\"path\":\".\"}"}`),
 			},
 		}, false, nil
 	}
@@ -485,7 +462,7 @@ func TestSendPromptStreamStopsAfterMaxToolRounds(t *testing.T) {
 		return &responses.Response{
 			ID: fmt.Sprintf("resp-%d", callCount),
 			Output: []responses.ResponseOutputItemUnion{
-				mustResponseOutputItemUnion(t, fmt.Sprintf(`{"type":"function_call","name":"read_dir","call_id":"call-%d","arguments":"{\"path\":\".\"}"}`, callCount)),
+				testutil.OutputItem(t, fmt.Sprintf(`{"type":"function_call","name":"read_dir","call_id":"call-%d","arguments":"{\"path\":\".\"}"}`, callCount)),
 			},
 		}, false, nil
 	}
@@ -527,13 +504,13 @@ func TestSendPromptStreamRunsPastFortyRoundsByDefault(t *testing.T) {
 		if callCount > rounds {
 			return &responses.Response{
 				ID:     fmt.Sprintf("resp-%d", callCount),
-				Output: []responses.ResponseOutputItemUnion{mustResponseOutputItemUnion(t, `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}`)},
+				Output: []responses.ResponseOutputItemUnion{testutil.OutputItem(t, `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}`)},
 			}, false, nil
 		}
 		return &responses.Response{
 			ID: fmt.Sprintf("resp-%d", callCount),
 			Output: []responses.ResponseOutputItemUnion{
-				mustResponseOutputItemUnion(t, fmt.Sprintf(`{"type":"function_call","name":"read_dir","call_id":"call-%d","arguments":"{\"path\":\".\"}"}`, callCount)),
+				testutil.OutputItem(t, fmt.Sprintf(`{"type":"function_call","name":"read_dir","call_id":"call-%d","arguments":"{\"path\":\".\"}"}`, callCount)),
 			},
 		}, false, nil
 	}
@@ -564,14 +541,14 @@ func TestCommandCompactCreatesFreshResponseChain(t *testing.T) {
 			return &responses.Response{
 				ID: "resp-summary",
 				Output: []responses.ResponseOutputItemUnion{
-					mustResponseOutputItemUnion(t, `{"type":"message","id":"msg-sum","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Goal: finish the rate-limit fix. Files changed: main.go. Next step: verify retries and compact the session."}]}`),
+					testutil.OutputItem(t, `{"type":"message","id":"msg-sum","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Goal: finish the rate-limit fix. Files changed: main.go. Next step: verify retries and compact the session."}]}`),
 				},
 			}, nil
 		case 2:
 			return &responses.Response{
 				ID: "resp-seeded",
 				Output: []responses.ResponseOutputItemUnion{
-					mustResponseOutputItemUnion(t, `{"type":"message","id":"msg-seed","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Context loaded."}]}`),
+					testutil.OutputItem(t, `{"type":"message","id":"msg-seed","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Context loaded."}]}`),
 				},
 			}, nil
 		default:
@@ -724,14 +701,14 @@ func TestMaybeAutoCompactConversationCompactsAndUpdatesResponseID(t *testing.T) 
 			return &responses.Response{
 				ID: "resp-summary-auto",
 				Output: []responses.ResponseOutputItemUnion{
-					mustResponseOutputItemUnion(t, `{"type":"message","id":"msg-sum","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Auto summary."}]}`),
+					testutil.OutputItem(t, `{"type":"message","id":"msg-sum","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Auto summary."}]}`),
 				},
 			}, nil
 		case 2:
 			return &responses.Response{
 				ID: "resp-auto-seeded",
 				Output: []responses.ResponseOutputItemUnion{
-					mustResponseOutputItemUnion(t, `{"type":"message","id":"msg-seed","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Context loaded."}]}`),
+					testutil.OutputItem(t, `{"type":"message","id":"msg-seed","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Context loaded."}]}`),
 				},
 			}, nil
 		default:

@@ -13,6 +13,7 @@ import (
 
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
 	"github.com/azs06/goat/internal/workspace"
 )
@@ -31,9 +32,9 @@ func ringNotices(a *subagent.Agent) []string {
 // A subagent's turn that cannot save its history warns in the agent's events, never on
 // the terminal, which only main writes to.
 func TestSubagentHistoryWarningsStayOffTheTerminal(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{
-		"[[warn]]": {newSSE("w1").text("warned").stop("end_turn", "")},
+		"[[warn]]": {testutil.NewSSE("w1").Text("warned").Stop("end_turn", "")},
 	})
 	_, h := agentTestConfig(t, fake, subagent.Config{}, true)
 	previous := historyEntryAppender
@@ -49,7 +50,7 @@ func TestSubagentHistoryWarningsStayOffTheTerminal(t *testing.T) {
 		if a, err = h.m.Get("a1"); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, "a1 to finish", func() bool { return a.State() == subagent.Idle && h.m.Active() == 0 })
+		testutil.WaitFor(t, "a1 to finish", func() bool { return a.State() == subagent.Idle && h.m.Active() == 0 })
 	})
 	if strings.Contains(out, "failed to save history") {
 		t.Fatalf("a subagent's warning reached the terminal: %q", out)
@@ -61,11 +62,11 @@ func TestSubagentHistoryWarningsStayOffTheTerminal(t *testing.T) {
 
 // A subagent's read_output that finds unreadable history lines warns in its events.
 func TestSubagentReadOutputWarningStaysOffTheTerminal(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{
 		"[[skip]]": {
-			newSSE("s1").toolUse("t1", "read_output", `{"output":1}`).stop("tool_use", ""),
-			newSSE("s2").text("read it").stop("end_turn", ""),
+			testutil.NewSSE("s1").ToolUse("t1", "read_output", `{"output":1}`).Stop("tool_use", ""),
+			testutil.NewSSE("s2").Text("read it").Stop("end_turn", ""),
 		},
 	})
 	_, h := agentTestConfig(t, fake, subagent.Config{}, true)
@@ -88,7 +89,7 @@ func TestSubagentReadOutputWarningStaysOffTheTerminal(t *testing.T) {
 		if a, err = h.m.Get("a1"); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, "a1 to finish", func() bool { return a.State() == subagent.Idle && h.m.Active() == 0 })
+		testutil.WaitFor(t, "a1 to finish", func() bool { return a.State() == subagent.Idle && h.m.Active() == 0 })
 	})
 	if strings.Contains(out, "unreadable line") {
 		t.Fatalf("a subagent's warning reached the terminal: %q", out)
@@ -101,9 +102,9 @@ func TestSubagentReadOutputWarningStaysOffTheTerminal(t *testing.T) {
 // A first turn that fails before it saves the conversation keeps the agent's model, so
 // a later message runs.
 func TestSubagentFirstTurnFailureKeepsItsModel(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{
-		"[[kid]]": {newSSE("k1").text("kid answered").stop("end_turn", "")},
+		"[[kid]]": {testutil.NewSSE("k1").Text("kid answered").Stop("end_turn", "")},
 	})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
 	// A provider that cannot be set up yet.
@@ -117,7 +118,7 @@ func TestSubagentFirstTurnFailureKeepsItsModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the first turn to fail", func() bool { return a.State() == subagent.Failed && h.m.Active() == 0 })
+	testutil.WaitFor(t, "the first turn to fail", func() bool { return a.State() == subagent.Failed && h.m.Active() == 0 })
 
 	cfg.providersMu.Lock()
 	cfg.providers["not-set-up"] = fake.provider()
@@ -125,7 +126,7 @@ func TestSubagentFirstTurnFailureKeepsItsModel(t *testing.T) {
 	if _, err := h.m.Deliver("a1", "[[kid]] again", false); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the second turn to end", func() bool { return a.State() != subagent.Running && h.m.Active() == 0 })
+	testutil.WaitFor(t, "the second turn to end", func() bool { return a.State() != subagent.Running && h.m.Active() == 0 })
 	if a.Err() != nil || a.Report() != "kid answered" {
 		t.Fatalf("the second turn should run: %v, report %q", a.Err(), a.Report())
 	}
@@ -151,7 +152,7 @@ func TestResumeFromHistorySkipsSubagentConversations(t *testing.T) {
 // /agents stop all stops an idle agent whose messages wait for a slot, too; it does not
 // start once the running ones are stopped.
 func TestStopAllStopsAgentsWaitingForASlot(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	var quick atomic.Int32
 	runner := func(ctx context.Context, a *subagent.Agent, prompt string) (string, error) {
 		if a.Label == "quick" {
@@ -171,9 +172,9 @@ func TestStopAllStopsAgentsWaitingForASlot(t *testing.T) {
 		runningAgents.Store(previous)
 	})
 	a1 := spawnTest(t, h, "quick", "p")
-	waitFor(t, "a1 idle", func() bool { return a1.State() == subagent.Idle && h.m.Active() == 0 })
+	testutil.WaitFor(t, "a1 idle", func() bool { return a1.State() == subagent.Idle && h.m.Active() == 0 })
 	spawnTest(t, h, "slow", "p")
-	waitFor(t, "a2 running", func() bool { r, _, _ := h.m.Counts(); return r == 1 })
+	testutil.WaitFor(t, "a2 running", func() bool { r, _, _ := h.m.Counts(); return r == 1 })
 	if d, err := h.m.Deliver("a1", "again", false); err != nil || d != subagent.Queued {
 		t.Fatalf("a1's message should wait for a slot: %v %v", d, err)
 	}
@@ -186,7 +187,7 @@ func TestStopAllStopsAgentsWaitingForASlot(t *testing.T) {
 	if !strings.Contains(out, "a1") {
 		t.Errorf("a1 should be named as stopped: %q", out)
 	}
-	waitFor(t, "every turn to end", func() bool { return h.m.Active() == 0 })
+	testutil.WaitFor(t, "every turn to end", func() bool { return h.m.Active() == 0 })
 	if n := quick.Load(); n != 1 || a1.State() != subagent.Stopped {
 		t.Fatalf("a1 ran %d turns and is %s; its queued message should not run", n, a1.State())
 	}
@@ -195,7 +196,7 @@ func TestStopAllStopsAgentsWaitingForASlot(t *testing.T) {
 // send_message to an agent an earlier conversation spawned delivers its report to the
 // current conversation, as it promises.
 func TestSendToAnEarlierConversationsAgentDeliversItsReport(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{})
 	_, h := agentTestConfig(t, fake, subagent.Config{}, true)
 	spawnFinished(t, fake, h, "old", "first report")
@@ -205,13 +206,13 @@ func TestSendToAnEarlierConversationsAgentDeliversItsReport(t *testing.T) {
 	activeConversationID = "c-after-clear"
 	h.leaveLineage()
 	fake.mu.Lock()
-	fake.scripts["[[old]]"] = []string{newSSE("o2").text("second report").stop("end_turn", "")}
+	fake.scripts["[[old]]"] = []string{testutil.NewSSE("o2").Text("second report").Stop("end_turn", "")}
 	fake.mu.Unlock()
 	reply, err := h.Send(context.Background(), "a1", "one more thing")
 	if err != nil || !strings.Contains(reply, "its report comes with your next tool result") {
 		t.Fatalf("got %q %v", reply, err)
 	}
-	waitFor(t, "a1 to finish", func() bool { return h.m.Active() == 0 && h.m.NoticeCount() > 0 })
+	testutil.WaitFor(t, "a1 to finish", func() bool { return h.m.Active() == 0 && h.m.NoticeCount() > 0 })
 	var notices string
 	captureTerminal(t, func() { notices = h.turnNotices() })
 	if !strings.Contains(notices, "second report") {
@@ -230,7 +231,7 @@ func TestSendToAnEarlierConversationsAgentDeliversItsReport(t *testing.T) {
 // on: each of its calls asks whether plan mode is on now.
 func TestRunCodeCallsFollowPlanModeTurnedOnMidScript(t *testing.T) {
 	chdirForTest(t, t.TempDir())
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	code := `async () => {
 		await goat.write_file({ path: "first.txt", content: "1" });
 		try { await goat.write_file({ path: "second.txt", content: "2" }); } catch (e) { return e.message; }
@@ -272,7 +273,7 @@ func TestResumeFromHistorySkipsSubagentsOfAnUnnamedConversation(t *testing.T) {
 // A stopped agent whose turn has not ended, with the user's resume queued behind it,
 // may still run a turn: /login, /theme and /clear stay refused.
 func TestRefuseWhileAgentsRunCountsStoppedStragglers(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	release := make(chan struct{})
 	var turns atomic.Int32
 	cfg, h := uiTestHost(t, func(ctx context.Context, a *subagent.Agent, prompt string) (string, error) {
@@ -282,7 +283,7 @@ func TestRefuseWhileAgentsRunCountsStoppedStragglers(t *testing.T) {
 		return "ok", nil
 	})
 	a := spawnTest(t, h, "slow", "go")
-	waitFor(t, "the turn", func() bool { return turns.Load() == 1 })
+	testutil.WaitFor(t, "the turn", func() bool { return turns.Load() == 1 })
 	if err := h.m.Stop(a.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +294,7 @@ func TestRefuseWhileAgentsRunCountsStoppedStragglers(t *testing.T) {
 		t.Fatal("a stopped agent still winding down, with a resume queued, should be refused")
 	}
 	close(release)
-	waitFor(t, "the resumed turn", func() bool { return turns.Load() == 2 && h.m.Active() == 0 })
+	testutil.WaitFor(t, "the resumed turn", func() bool { return turns.Load() == 2 && h.m.Active() == 0 })
 	if err := cfg.refuseWhileAgentsRun(); err != nil {
 		t.Fatalf("nothing runs any more: %v", err)
 	}
@@ -302,7 +303,7 @@ func TestRefuseWhileAgentsRunCountsStoppedStragglers(t *testing.T) {
 // A workspace warning given while an agent runs (its file change, on its own goroutine)
 // is held for main, which shows it where it shows the agents' notices.
 func TestWorkspaceWarningsWaitForMainWhileAgentsRun(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{"[[busy]]": {blockStream}})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
 	previous := runningAgents.Swap(h)
@@ -310,7 +311,7 @@ func TestWorkspaceWarningsWaitForMainWhileAgentsRun(t *testing.T) {
 	if _, err := h.Spawn(context.Background(), tools.SpawnRequest{Description: "busy", Prompt: "[[busy]] go", Mode: tools.AgentModeGeneral, Background: true}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the busy request", func() bool { return fake.started.Load() > 0 })
+	testutil.WaitFor(t, "the busy request", func() bool { return fake.started.Load() > 0 })
 	out := captureTerminal(t, func() {
 		done := make(chan struct{})
 		go func() {

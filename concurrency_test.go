@@ -2,35 +2,17 @@ package main
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/terminal"
+	"github.com/azs06/goat/internal/testutil"
 )
-
-// hammer runs each of work in its own goroutines many times over, for the race
-// detector to check.
-func hammer(work ...func(i int)) {
-	var wg sync.WaitGroup
-	for _, w := range work {
-		for g := range 4 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for i := range 200 {
-					w(g*200 + i)
-				}
-			}()
-		}
-	}
-	wg.Wait()
-}
 
 func TestInputWaitTotalIsSafeToShare(t *testing.T) {
 	before := inputWaitTotal.Load()
-	hammer(
+	testutil.Hammer(
 		func(int) { inputWaitTotal.Add(int64(time.Microsecond)) },
 		func(int) { _ = time.Duration(inputWaitTotal.Load()) },
 	)
@@ -41,7 +23,7 @@ func TestInputWaitTotalIsSafeToShare(t *testing.T) {
 
 func TestAutoApproveIsSafeToShare(t *testing.T) {
 	approver := &bashApprover{}
-	hammer(
+	testutil.Hammer(
 		func(i int) { approver.autoApprove.Store(i%2 == 0) },
 		func(int) { _ = approver.approve(context.Background(), "ls", ".") },
 	)
@@ -53,7 +35,7 @@ func TestAutoApproveIsSafeToShare(t *testing.T) {
 
 func TestVerifyCommandsAreSafeToShare(t *testing.T) {
 	_, workDir := verifyConfigTest(t)
-	hammer(
+	testutil.Hammer(
 		func(i int) { setVerifyCommands(map[string]string{workDir: "make test", "/elsewhere": "npm test"}) },
 		func(int) { verifyCommand() },
 		func(int) { lookupVerifyCommand(workDir) },
@@ -66,7 +48,7 @@ func TestVerifyCommandsAreSafeToShare(t *testing.T) {
 
 func TestProviderCacheIsSafeToShare(t *testing.T) {
 	c := &config{providers: map[string]provider.Provider{provider.OpenAI: nil}}
-	hammer(
+	testutil.Hammer(
 		func(int) {
 			if _, err := c.provider(provider.OpenAI); err != nil {
 				t.Error(err)
@@ -87,7 +69,7 @@ func TestActiveTerminalStateIsSafeToShare(t *testing.T) {
 		setActiveInputGuard(savedGuard)
 	})
 	capture, guard := &keyCapture{}, &terminal.InputGuard{}
-	hammer(
+	testutil.Hammer(
 		func(i int) {
 			if i%2 == 0 {
 				setActiveKeyCapture(capture)

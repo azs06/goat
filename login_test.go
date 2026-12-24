@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 func TestWriteAuthKeyCreatesAPrivateFile(t *testing.T) {
@@ -49,7 +50,7 @@ func TestWriteAuthKeyCreatesAPrivateFile(t *testing.T) {
 func TestWriteAuthKeyKeepsTheRestOfTheFile(t *testing.T) {
 	dir := configTest(t)
 	path := filepath.Join(dir, "auth.json")
-	writeConfigFile(t, dir, "auth.json", `{"$comment": "mine", "anthropic": {"key_command": "op read x"}, "openai": "sk-old", "deepseek": {"key": "ds"}}`)
+	testutil.WriteFile(t, dir, "auth.json", `{"$comment": "mine", "anthropic": {"key_command": "op read x"}, "openai": "sk-old", "deepseek": {"key": "ds"}}`)
 	if err := writeAuthKey(path, provider.OpenAI, "sk-new"); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func TestWriteAuthKeyRefusesABrokenFileWithoutQuotingIt(t *testing.T) {
 	dir := configTest(t)
 	path := filepath.Join(dir, "auth.json")
 	broken := `{"openai": "sk-SECRET-1",` + "\n" + `"deepseek": sk-SECRET-2}`
-	writeConfigFile(t, dir, "auth.json", broken)
+	testutil.WriteFile(t, dir, "auth.json", broken)
 	err := writeAuthKey(path, provider.OpenAI, "sk-new")
 	if err == nil || strings.Contains(err.Error(), "SECRET") || !strings.Contains(err.Error(), "line 2") {
 		t.Fatalf("got %v", err)
@@ -156,7 +157,7 @@ func TestCollectSecret(t *testing.T) {
 func TestApplyLoginUsesTheKeyAtOnce(t *testing.T) {
 	dir := configTest(t)
 	// A key from the global .env is replaced, as auth.json would replace it at start.
-	writeConfigFile(t, dir, ".env", "OPENAI_API_KEY=sk-from-env\n")
+	testutil.WriteFile(t, dir, ".env", "OPENAI_API_KEY=sk-from-env\n")
 	loadAll(t)
 	c := &config{providers: map[string]provider.Provider{provider.OpenAI: nil, provider.DeepSeek: nil}}
 	if variable := applyLogin(c, provider.OpenAI, "sk-login"); variable != "" {
@@ -192,8 +193,8 @@ func TestApplyLoginUsesTheKeyAtOnce(t *testing.T) {
 
 func TestPresetsNeedOnlyAKey(t *testing.T) {
 	dir := configTest(t)
-	writeConfigFile(t, dir, "config.json", `{"providers": {"mistral": {"api": "openai", "base_url": "http://localhost:11434/v1", "models": ["mistral:7b"]}}}`)
-	writeConfigFile(t, dir, "auth.json", `{"openrouter": {"key": "or-key"}}`)
+	testutil.WriteFile(t, dir, "config.json", `{"providers": {"mistral": {"api": "openai", "base_url": "http://localhost:11434/v1", "models": ["mistral:7b"]}}}`)
+	testutil.WriteFile(t, dir, "auth.json", `{"openrouter": {"key": "or-key"}}`)
 	if warnings := loadAll(t); len(warnings) != 0 {
 		t.Fatal(warnings)
 	}
@@ -224,9 +225,9 @@ func TestPresetsNeedOnlyAKey(t *testing.T) {
 
 func TestStatusListsOnlyPresetsWithAKey(t *testing.T) {
 	dir := configTest(t)
-	writeConfigFile(t, dir, "auth.json", `{"groq": "gsk-test"}`)
+	testutil.WriteFile(t, dir, "auth.json", `{"groq": "gsk-test"}`)
 	loadAll(t)
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := commandStatus(context.Background(), &config{}, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -238,7 +239,7 @@ func TestStatusListsOnlyPresetsWithAKey(t *testing.T) {
 
 func TestPresetNamesDoNotTakeAnEntrysModel(t *testing.T) {
 	dir := configTest(t)
-	writeConfigFile(t, dir, "config.json", `{"providers": {"ollama": {"api": "openai", "base_url": "http://localhost:11434/v1", "models": ["mistral:7b"]}}}`)
+	testutil.WriteFile(t, dir, "config.json", `{"providers": {"ollama": {"api": "openai", "base_url": "http://localhost:11434/v1", "models": ["mistral:7b"]}}}`)
 	loadAll(t)
 	if model, err := provider.ResolveModel("mistral:7b"); err != nil || model.Provider != "ollama" {
 		t.Fatalf("got %v, %v", model, err)
@@ -294,7 +295,7 @@ func TestKeylessStartFailsOnlyWhereNobodyCanLogIn(t *testing.T) {
 
 func TestAKeylessStartLeavesTheSessionFilesAlone(t *testing.T) {
 	chdirForTest(t, t.TempDir())
-	setCredentials(t, false, false)
+	testutil.SetCredentials(t, false, false)
 	var writes []string
 	previous := sessionSaver
 	sessionSaver = func(path string, _ savedSession) error { writes = append(writes, path); return nil }
@@ -322,7 +323,7 @@ func TestAKeylessStartLeavesTheSessionFilesAlone(t *testing.T) {
 
 func TestModelWithoutAProviderPointsToLogin(t *testing.T) {
 	configTest(t)
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := commandModel(context.Background(), &config{interactive: true}, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -391,9 +392,9 @@ func TestLoginAsksBeforeReplacingAKeyCommandOrToken(t *testing.T) {
 	for _, kind := range []string{"key_command", "auth_token"} {
 		dir := configTest(t)
 		content := `{"anthropic": {"` + kind + `": "op read x"}}`
-		writeConfigFile(t, dir, "auth.json", content)
+		testutil.WriteFile(t, dir, "auth.json", content)
 		c := &config{input: newLineReader(strings.NewReader("n\n")), interactive: true}
-		out := captureStdout(t, func() {
+		out := testutil.CaptureStdout(t, func() {
 			if err := commandLogin(context.Background(), c, []string{provider.Anthropic}); err != nil {
 				t.Fatal(err)
 			}
@@ -410,7 +411,7 @@ func TestLoginShowsWhereTheKeyGoesFirst(t *testing.T) {
 	t.Setenv("OPENAI_BASE_URL", "http://10.0.0.5:8080/v1")
 	loadAll(t)
 	c := &config{input: newLineReader(strings.NewReader("")), interactive: true}
-	out := captureStdout(t, func() { commandLogin(context.Background(), c, []string{provider.OpenAI}) })
+	out := testutil.CaptureStdout(t, func() { commandLogin(context.Background(), c, []string{provider.OpenAI}) })
 	if !strings.Contains(out, "unencrypted") || !strings.Contains(out, "http://10.0.0.5:8080") {
 		t.Fatalf("got %q", out)
 	}
@@ -435,7 +436,7 @@ func TestCheckLoginPicksAModelOnlyWhenThereIsNone(t *testing.T) {
 	loadAll(t)
 	c := &config{providers: map[string]provider.Provider{}}
 	applyLogin(c, provider.OpenAI, "sk-test")
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := checkLogin(context.Background(), c, provider.OpenAI, "sk-test"); err != nil {
 			t.Fatal(err)
 		}
@@ -445,7 +446,7 @@ func TestCheckLoginPicksAModelOnlyWhenThereIsNone(t *testing.T) {
 	}
 
 	c.model = provider.Model{Provider: provider.OpenAI, ID: "gpt-5.6"}
-	captureStdout(t, func() { checkLogin(context.Background(), c, provider.OpenAI, "sk-test") })
+	testutil.CaptureStdout(t, func() { checkLogin(context.Background(), c, provider.OpenAI, "sk-test") })
 	if c.model.ID != "gpt-5.6" {
 		t.Fatalf("a chosen model was replaced: %v", c.model)
 	}
@@ -459,7 +460,7 @@ func TestCheckLoginCutsTheKeyOutOfErrors(t *testing.T) {
 	loadAll(t)
 	c := &config{model: provider.Model{Provider: provider.OpenAI, ID: "gpt-5.6"}, providers: map[string]provider.Provider{}}
 	applyLogin(c, provider.OpenAI, key)
-	out := captureStdout(t, func() { checkLogin(context.Background(), c, provider.OpenAI, key) })
+	out := testutil.CaptureStdout(t, func() { checkLogin(context.Background(), c, provider.OpenAI, key) })
 	if !strings.Contains(out, "did not accept the key") || strings.Contains(out, key[:16]) {
 		t.Fatalf("got %q", out)
 	}
@@ -467,7 +468,7 @@ func TestCheckLoginCutsTheKeyOutOfErrors(t *testing.T) {
 
 func TestLoginDropsClientsOfEntriesSharingTheKey(t *testing.T) {
 	dir := configTest(t)
-	writeConfigFile(t, dir, "config.json", `{"providers": {"corp": {"api": "openai", "base_url": "http://localhost:1/v1", "key_env": "OPENAI_API_KEY", "models": ["m"]}}}`)
+	testutil.WriteFile(t, dir, "config.json", `{"providers": {"corp": {"api": "openai", "base_url": "http://localhost:1/v1", "key_env": "OPENAI_API_KEY", "models": ["m"]}}}`)
 	loadAll(t)
 	c := &config{providers: map[string]provider.Provider{provider.OpenAI: nil, "corp": nil, provider.DeepSeek: nil}}
 	applyLogin(c, provider.OpenAI, "sk-login")
@@ -481,7 +482,7 @@ func TestLoginDropsClientsOfEntriesSharingTheKey(t *testing.T) {
 
 func TestOnlySomeProvidersOfferSigningIn(t *testing.T) {
 	dir := configTest(t)
-	writeConfigFile(t, dir, "config.json", `{"providers": {"xai": {"api": "openai", "base_url": "http://localhost:1/v1"}}}`)
+	testutil.WriteFile(t, dir, "config.json", `{"providers": {"xai": {"api": "openai", "base_url": "http://localhost:1/v1"}}}`)
 	loadAll(t)
 	for name, offered := range map[string]bool{provider.OpenAI: true, provider.Anthropic: true, "openrouter": true, provider.DeepSeek: false, "meta": true, "gemini": false, "moonshot": false, "xai": false} {
 		if got := provider.SignIn(name) != ""; got != offered {
@@ -490,7 +491,7 @@ func TestOnlySomeProvidersOfferSigningIn(t *testing.T) {
 	}
 	// A provider with only an API key goes straight to it, without asking.
 	c := &config{input: newLineReader(strings.NewReader("")), interactive: true}
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if ok, err := pickLoginMethod(context.Background(), c, provider.DeepSeek); !ok || err != nil {
 			t.Fatalf("got %v, %v", ok, err)
 		}
@@ -498,7 +499,7 @@ func TestOnlySomeProvidersOfferSigningIn(t *testing.T) {
 	if out != "" {
 		t.Fatalf("asked about signing in to DeepSeek: %q", out)
 	}
-	out = captureStdout(t, func() { pickLoginMethod(context.Background(), c, provider.Anthropic) })
+	out = testutil.CaptureStdout(t, func() { pickLoginMethod(context.Background(), c, provider.Anthropic) })
 	if !strings.Contains(out, "Claude Pro/Max subscription is not available yet") {
 		t.Fatalf("got %q", out)
 	}
@@ -506,7 +507,7 @@ func TestOnlySomeProvidersOfferSigningIn(t *testing.T) {
 
 func TestAKeylessStartBeginsANewConversationOnceThereIsAModel(t *testing.T) {
 	chdirForTest(t, t.TempDir())
-	setCredentials(t, false, false)
+	testutil.SetCredentials(t, false, false)
 	var writes []string
 	previous := sessionSaver
 	sessionSaver = func(path string, _ savedSession) error { writes = append(writes, path); return nil }

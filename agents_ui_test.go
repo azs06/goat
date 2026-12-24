@@ -13,6 +13,7 @@ import (
 
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 // uiTestHost is a host whose agents run run instead of real turns, with cfg's agents
@@ -61,7 +62,7 @@ func spawnTest(t *testing.T, h *agentHost, label, prompt string) *subagent.Agent
 }
 
 func TestAgentsFooterPartCountsWithoutGit(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	runningAgents.Store(nil)
 	if part := agentsFooterPart(); part != "" {
 		t.Fatalf("without a host: %q", part)
@@ -71,7 +72,7 @@ func TestAgentsFooterPartCountsWithoutGit(t *testing.T) {
 		t.Fatalf("with no agents: %q", part)
 	}
 	spawnTest(t, h, "one", "p")
-	waitFor(t, "a1 running", func() bool { r, _, _ := h.m.Counts(); return r == 1 })
+	testutil.WaitFor(t, "a1 running", func() bool { r, _, _ := h.m.Counts(); return r == 1 })
 	if part := agentsFooterPart(); part != "1 agent running (/agents)" {
 		t.Fatalf("got %q", part)
 	}
@@ -79,7 +80,7 @@ func TestAgentsFooterPartCountsWithoutGit(t *testing.T) {
 	_, h2 := uiTestHost(t, blockingRunner(true))
 	spawnTest(t, h2, "two", "p")
 	spawnTest(t, h2, "three", "p")
-	waitFor(t, "both waiting", func() bool { _, w, _ := h2.m.Counts(); return w == 2 })
+	testutil.WaitFor(t, "both waiting", func() bool { _, w, _ := h2.m.Counts(); return w == 2 })
 	if part := agentsFooterPart(); part != "2 agents running · 2 needs approval (/agents)" {
 		t.Fatalf("got %q", part)
 	}
@@ -96,7 +97,7 @@ func TestAgentsFooterPartCountsWithoutGit(t *testing.T) {
 
 func TestTurnFrameShowsTheLiveAgentsBadge(t *testing.T) {
 	resetTurnQueue(t)
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	_, h := uiTestHost(t, blockingRunner(false))
 	turnQueue.capturing = true
 	setTurnFooter([]string{"anthropic:claude-opus-5-5", "effort high"})
@@ -109,14 +110,14 @@ func TestTurnFrameShowsTheLiveAgentsBadge(t *testing.T) {
 	}
 	// The snapshot the turn took stays; the badge comes from the manager at each redraw.
 	spawnTest(t, h, "one", "p")
-	waitFor(t, "a1 running", func() bool { r, _, _ := h.m.Counts(); return r == 1 })
+	testutil.WaitFor(t, "a1 running", func() bool { r, _, _ := h.m.Counts(); return r == 1 })
 	if !strings.Contains(frame(), "effort high · 1 agent running (/agents)") {
 		t.Fatalf("expected the badge in the frame:\n%s", frame())
 	}
 }
 
 func TestAgentPickerRows(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	now := time.Now()
 	long := strings.Repeat("r", 100)
 	infos := []subagent.Info{
@@ -150,7 +151,7 @@ func TestAgentPickerRows(t *testing.T) {
 }
 
 func TestAgentsTableIsPlainText(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	now := time.Now()
 	table := renderAgentsTable([]subagent.Info{
 		{ID: "a1", Label: "look around", Mode: "explore", State: subagent.Running, Activity: "Read", Started: now.Add(-3 * time.Second)},
@@ -208,13 +209,13 @@ func (r *echoRunner) seen() []string {
 }
 
 func TestAttachRoutesWhatIsTyped(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	runner := &echoRunner{block: make(chan struct{})}
 	cfg, h := uiTestHost(t, runner.run)
 	a := spawnTest(t, h, "helper", "first")
-	waitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
+	testutil.WaitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
 	b := spawnTest(t, h, "other", "first")
-	waitFor(t, "a2 idle", func() bool { return b.State() == subagent.Idle })
+	testutil.WaitFor(t, "a2 idle", func() bool { return b.State() == subagent.Idle })
 	ctx := context.Background()
 
 	var action attachAction
@@ -222,7 +223,7 @@ func TestAttachRoutesWhatIsTyped(t *testing.T) {
 	out := captureTerminal(t, func() {
 		// Text starts a new turn of an idle agent, shown as the user's message.
 		action, _ = h.attachLine(ctx, cfg, a, "  hello there ")
-		waitFor(t, "the reply", func() bool { return a.State() == subagent.Idle && a.Report() == "reply to hello there" })
+		testutil.WaitFor(t, "the reply", func() bool { return a.State() == subagent.Idle && a.Report() == "reply to hello there" })
 	})
 	if action != attachStay || strings.Join(runner.seen(), "|") != "first|first|hello there" {
 		t.Fatalf("text should go to the agent: %v %q", action, runner.seen())
@@ -272,12 +273,12 @@ func TestAttachRoutesWhatIsTyped(t *testing.T) {
 	// /stop interrupts a running turn; the agent keeps its conversation.
 	captureTerminal(t, func() {
 		h.attachLine(ctx, cfg, a, "slow one")
-		waitFor(t, "a1 running", func() bool { return a.State().Busy() })
+		testutil.WaitFor(t, "a1 running", func() bool { return a.State().Busy() })
 		// A message to a running agent waits in its inbox; it shows when a turn takes it.
 		h.attachLine(ctx, cfg, a, "and more")
 		h.attachLine(ctx, cfg, a, "/stop")
 		// The interrupted turn ends; the message in the inbox then starts the next.
-		waitFor(t, "the next turn", func() bool { return a.Report() == "reply to and more" && a.State() == subagent.Idle })
+		testutil.WaitFor(t, "the next turn", func() bool { return a.Report() == "reply to and more" && a.State() == subagent.Idle })
 	})
 	runner.mu.Lock()
 	causes := runner.causes
@@ -299,12 +300,12 @@ func TestAttachRoutesWhatIsTyped(t *testing.T) {
 }
 
 func TestStopAndDismissFromTheUser(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	var returned atomic.Int32
 	cfg, h := uiTestHost(t, countingBlockingRunner(false, &returned))
 	spawnTest(t, h, "one", "p")
 	spawnTest(t, h, "two", "p")
-	waitFor(t, "two running", func() bool { r, _, _ := h.m.Counts(); return r == 2 })
+	testutil.WaitFor(t, "two running", func() bool { r, _, _ := h.m.Counts(); return r == 2 })
 	out := captureTerminal(t, func() {
 		if err := commandAgents(context.Background(), cfg, []string{"dismiss", "a1"}); err == nil || !strings.Contains(err.Error(), "running") {
 			t.Errorf("a running agent cannot be dismissed: %v", err)
@@ -316,10 +317,10 @@ func TestStopAndDismissFromTheUser(t *testing.T) {
 	if !strings.Contains(out, "Stopped a1, a2.") {
 		t.Fatalf("got %q", out)
 	}
-	waitFor(t, "the turns to return", func() bool { return returned.Load() == 2 })
+	testutil.WaitFor(t, "the turns to return", func() bool { return returned.Load() == 2 })
 	// The runners returned, but their goroutines let go of the agents just after; until
 	// then an agent cannot be dismissed.
-	waitFor(t, "the turn goroutines to end", func() bool { return h.m.Active() == 0 })
+	testutil.WaitFor(t, "the turn goroutines to end", func() bool { return h.m.Active() == 0 })
 	out = captureTerminal(t, func() {
 		if err := commandAgents(context.Background(), cfg, []string{"dismiss", "finished"}); err != nil {
 			t.Error(err)
@@ -337,12 +338,12 @@ func TestStopAndDismissFromTheUser(t *testing.T) {
 }
 
 func TestAgentsLogReadsHistoryEvenAfterDismissal(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	chdirForTest(t, t.TempDir())
 	runner := &echoRunner{}
 	cfg, h := uiTestHost(t, runner.run)
 	a := spawnTest(t, h, "reader", "go")
-	waitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
+	testutil.WaitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
 	for _, e := range []historyEntry{
 		{Type: "user", Content: "[[x]] read a.txt", ConversationID: a.ConvID},
 		{Type: "tool_call", ToolName: "read_file", Arguments: `{"path":"a.txt"}`, ConversationID: a.ConvID},
@@ -381,11 +382,11 @@ func TestAgentsLogReadsHistoryEvenAfterDismissal(t *testing.T) {
 }
 
 func TestPlainAttachAsksForMessagesAndShowsTheReply(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	runner := &echoRunner{}
 	cfg, h := uiTestHost(t, runner.run)
 	a := spawnTest(t, h, "helper", "first")
-	waitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
+	testutil.WaitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
 	cfg.input = newLineReader(strings.NewReader("ping\n/clear\n\n"))
 	out := captureTerminal(t, func() {
 		if err := commandAgents(context.Background(), cfg, []string{"a1"}); err != nil {
@@ -405,18 +406,18 @@ func TestPlainAttachAsksForMessagesAndShowsTheReply(t *testing.T) {
 // In plain mode nothing may run in the background, so Ctrl-C in the attach view
 // interrupts the turn the user started there.
 func TestPlainAttachCtrlCInterruptsTheTurn(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	runner := &echoRunner{block: make(chan struct{})}
 	cfg, h := uiTestHost(t, runner.run)
 	a := spawnTest(t, h, "helper", "first")
-	waitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
+	testutil.WaitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
 	cfg.input = newLineReader(strings.NewReader("slow go\n"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	captureTerminal(t, func() {
 		go func() { done <- commandAgents(ctx, cfg, []string{"a1"}) }()
-		waitFor(t, "the user's turn", func() bool { return len(runner.seen()) == 2 && a.State().Busy() })
+		testutil.WaitFor(t, "the user's turn", func() bool { return len(runner.seen()) == 2 && a.State().Busy() })
 		cancel()
 		select {
 		case <-done:
@@ -436,10 +437,10 @@ func TestPlainAttachCtrlCInterruptsTheTurn(t *testing.T) {
 }
 
 func TestReplayShowsTheLatestEventsUnderACount(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	_, h := uiTestHost(t, (&echoRunner{}).run)
 	a := spawnTest(t, h, "chatty", "go")
-	waitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
+	testutil.WaitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
 	for i := range 70 {
 		a.Ring().Append(subagent.Event{Kind: subagent.EventNotice, Text: "event " + string(rune('a'+i%26))})
 	}
@@ -512,7 +513,7 @@ func editInBackground(t *testing.T, ctx context.Context, input *lineReader, even
 	result := make(chan editResult, 1)
 	go func() {
 		var r editResult
-		captureStdout(t, func() {
+		testutil.CaptureStdout(t, func() {
 			r.text, _, r.err = editPrompt(ctx, input, nil, "", 80, nil, events)
 		})
 		result <- r
@@ -533,7 +534,7 @@ func noCbreak(t *testing.T) {
 }
 
 func TestEditPromptGivesWayToAgentEventsAndKeepsTheText(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	noCbreak(t)
 	input, keys := keyPipe(t)
 	changed := make(chan struct{}, 1)
@@ -549,10 +550,10 @@ func TestEditPromptGivesWayToAgentEventsAndKeepsTheText(t *testing.T) {
 	}
 	result := editInBackground(t, context.Background(), input, events)
 	io.WriteString(keys, "ab")
-	waitFor(t, "two keys", func() bool { return checks.Load() == 3 })
+	testutil.WaitFor(t, "two keys", func() bool { return checks.Load() == 3 })
 	// A nudge that changes nothing only redraws the footer.
 	changed <- struct{}{}
-	waitFor(t, "the footer redrawn", func() bool { return footers.Load() == 2 })
+	testutil.WaitFor(t, "the footer redrawn", func() bool { return footers.Load() == 2 })
 	fire.Store(1)
 	changed <- struct{}{}
 	if r := <-result; !errors.Is(r.err, errUIEvent) || input.partial != "ab" || r.text != "" {
@@ -572,7 +573,7 @@ func TestEditPromptGivesWayToAgentEventsAndKeepsTheText(t *testing.T) {
 	checks.Store(0)
 	result = editInBackground(t, ctx, input, events)
 	io.WriteString(keys, "xy")
-	waitFor(t, "two keys", func() bool { return checks.Load() == 3 })
+	testutil.WaitFor(t, "two keys", func() bool { return checks.Load() == 3 })
 	cancel(fmt.Errorf("an agent event: %w", errPromptYield))
 	if r := <-result; !errors.Is(r.err, context.Canceled) || input.partial != "xy" {
 		t.Fatalf("got %v, partial %q", r.err, input.partial)
@@ -580,7 +581,7 @@ func TestEditPromptGivesWayToAgentEventsAndKeepsTheText(t *testing.T) {
 }
 
 func TestCtrlCAtTheIdlePromptClearsTheLine(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	noCbreak(t)
 	input, keys := keyPipe(t)
 	var checks atomic.Int32
@@ -589,7 +590,7 @@ func TestCtrlCAtTheIdlePromptClearsTheLine(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	result := editInBackground(t, ctx, input, events)
 	io.WriteString(keys, "typed")
-	waitFor(t, "the keys", func() bool { return checks.Load() == 6 })
+	testutil.WaitFor(t, "the keys", func() bool { return checks.Load() == 6 })
 	cancel()
 	if r := <-result; !errors.Is(r.err, context.Canceled) || input.partial != "" {
 		t.Fatalf("Ctrl-C should clear the line as before: %v, partial %q", r.err, input.partial)
@@ -601,7 +602,7 @@ func TestCtrlCAtTheIdlePromptClearsTheLine(t *testing.T) {
 	checks.Store(0)
 	result = editInBackground(t, ctx, input, events)
 	io.WriteString(keys, "typed")
-	waitFor(t, "the keys", func() bool { return checks.Load() == 6 })
+	testutil.WaitFor(t, "the keys", func() bool { return checks.Load() == 6 })
 	cancelCause(errors.New("interrupt signal received"))
 	if r := <-result; !errors.Is(r.err, context.Canceled) || input.partial != "" {
 		t.Fatalf("Ctrl-C with a cause should clear the line: %v, partial %q", r.err, input.partial)
@@ -616,7 +617,7 @@ func TestCtrlCAtTheIdlePromptClearsTheLine(t *testing.T) {
 }
 
 func TestEditPromptWaitsForAnEmptyLineBeforeAnApproval(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	noCbreak(t)
 	_, h := uiTestHost(t, blockingRunner(false))
 	input, keys := keyPipe(t)
@@ -624,11 +625,11 @@ func TestEditPromptWaitsForAnEmptyLineBeforeAnApproval(t *testing.T) {
 	reqCtx, stop := context.WithCancel(context.Background())
 	defer stop()
 	go h.m.Broker.Request(reqCtx, &subagent.ApprovalRequest{AgentID: "a1", Command: "ls"})
-	waitFor(t, "the request", func() bool { return h.m.Broker.Len() > 0 })
+	testutil.WaitFor(t, "the request", func() bool { return h.m.Broker.Len() > 0 })
 
 	// With nothing typed the prompt gives way at once.
 	var err error
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		_, _, err = editPrompt(context.Background(), input, nil, "", 80, nil, h.promptEvents(func() string { return "F" }))
 	})
 	if !errors.Is(err, errUIEvent) {

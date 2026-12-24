@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 func TestParseCLI(t *testing.T) {
@@ -36,7 +37,7 @@ func TestParseCLI(t *testing.T) {
 }
 
 func TestCLIModelAndEffortWin(t *testing.T) {
-	setCredentials(t, true, true)
+	testutil.SetCredentials(t, true, true)
 	t.Setenv("GOAT_MODEL", "gpt-6-luna")
 	t.Setenv("GOAT_EFFORT", "low")
 	if model, source := startupModel(nil, "claude-haiku-5-5"); model.ID != "claude-haiku-5-5" || source != "--model" {
@@ -51,7 +52,7 @@ func TestOneShotLeavesTheSavedSessionAlone(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	fake := newFakeAnthropic(t, newSSE("msg_1").text("hello there").stop("end_turn", ""))
+	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("hello there").Stop("end_turn", ""))
 	saved := 0
 	previous := sessionSaver
 	sessionSaver = func(string, savedSession) error { saved++; return nil }
@@ -62,7 +63,7 @@ func TestOneShotLeavesTheSavedSessionAlone(t *testing.T) {
 		model:           provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"},
 		reasoningEffort: provider.EffortLow,
 		conversation:    conversationState{conversation: existing},
-		providers:       map[string]provider.Provider{provider.Anthropic: fake.provider(true)},
+		providers:       map[string]provider.Provider{provider.Anthropic: fake.Provider(true)},
 		approver:        &bashApprover{},
 	}
 	if code := runOneShot(cfg, cliOptions{print: true, prompt: "say hi"}); code != 0 {
@@ -71,7 +72,7 @@ func TestOneShotLeavesTheSavedSessionAlone(t *testing.T) {
 	if saved != 0 {
 		t.Errorf("expected no session writes, got %d", saved)
 	}
-	if len(messagesOf(t, fake.request(0))) != 1 {
+	if len(testutil.MessagesOf(t, fake.Request(0))) != 1 {
 		t.Error("expected the one-shot prompt to start a conversation of its own")
 	}
 

@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/azs06/goat/internal/testutil"
 	"go.uber.org/goleak"
 )
 
@@ -22,7 +23,7 @@ func TestNotifyInterruptRedirectsCtrlC(t *testing.T) {
 	if err := syscall.Kill(syscall.Getpid(), syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the redirect", func() bool { return redirected.Load() == 1 })
+	testutil.WaitFor(t, "the redirect", func() bool { return redirected.Load() == 1 })
 	if ctx.Err() != nil {
 		t.Fatal("a redirected Ctrl-C cancelled the context")
 	}

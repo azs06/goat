@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 func TestApplyThemeLoadsGoatTheme(t *testing.T) {
@@ -78,7 +79,7 @@ func TestThemeCommandSwitchesAndSaves(t *testing.T) {
 	os.MkdirAll(filepath.Dir(configFile), 0o700)
 	os.WriteFile(configFile, []byte(`{"code_mode": true}`), 0o600)
 
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := commandTheme(context.Background(), &config{}, []string{"one-dark"}); err != nil {
 			t.Fatal(err)
 		}
@@ -107,7 +108,7 @@ func TestThemeCommandSwitchesAndSaves(t *testing.T) {
 	// Spelled without the hyphen, or as two words, it is one-dark.
 	for _, args := range [][]string{{"onedark"}, {"One", "Dark"}} {
 		style.Use(style.Default())
-		captureStdout(t, func() {
+		testutil.CaptureStdout(t, func() {
 			if err := commandTheme(context.Background(), &config{}, args); err != nil || style.Accent.Style() != oneDark.Style(style.Accent) {
 				t.Fatalf("%v: got %v", args, err)
 			}
@@ -116,7 +117,7 @@ func TestThemeCommandSwitchesAndSaves(t *testing.T) {
 
 	// Without a terminal to pick on, /theme reloads the configured theme: the saved one.
 	style.Use(style.Default())
-	out = captureStdout(t, func() {
+	out = testutil.CaptureStdout(t, func() {
 		if err := commandTheme(context.Background(), &config{}, nil); err != nil || style.Accent.Style() != oneDark.Style(style.Accent) {
 			t.Fatalf("got %v", err)
 		}
@@ -131,7 +132,7 @@ func TestThemeFromTheShellIsNotSaved(t *testing.T) {
 	t.Setenv("GOAT_THEME", "default")
 	configDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configDir)
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := commandTheme(context.Background(), &config{}, []string{"one-dark"}); err != nil {
 			t.Fatal(err)
 		}
@@ -181,7 +182,7 @@ func TestThemeFileStaysOfferedAndBrokenOnesAreNotSaved(t *testing.T) {
 	os.MkdirAll(filepath.Dir(file), 0o700)
 	os.WriteFile(file, []byte(`{"styles": {"accent": "color: red"}}`), 0o600)
 
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		if err := commandTheme(context.Background(), &config{}, []string{"one-dark"}); err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +191,7 @@ func TestThemeFileStaysOfferedAndBrokenOnesAreNotSaved(t *testing.T) {
 	if _, values := themeOptions(); len(values) != 3 || values[2] != file {
 		t.Fatalf("expected the theme file offered, got %v", values)
 	}
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		if err := switchTheme(file); err != nil {
 			t.Fatal(err)
 		}
@@ -224,7 +225,7 @@ func TestThemeSavedAfterAFailedSave(t *testing.T) {
 	// Once config.json is fixed, the next switch saves: goat's own GOAT_THEME is not
 	// mistaken for the shell's.
 	os.WriteFile(configFile, []byte(`{}`), 0o600)
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := switchTheme("default"); err != nil {
 			t.Fatal(err)
 		}
@@ -249,7 +250,7 @@ func TestThemePickerFollowsWhatIsOnScreen(t *testing.T) {
 	if currentThemeSetting() != mine {
 		t.Fatalf("got %q", currentThemeSetting())
 	}
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		if err := switchTheme("one-dark"); err != nil {
 			t.Fatal(err)
 		}
@@ -262,7 +263,7 @@ func TestThemePickerFollowsWhatIsOnScreen(t *testing.T) {
 	t.Setenv("GOAT_THEME", "default")
 	delete(envSources, "GOAT_THEME")
 	applyTheme()
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		if err := switchTheme("one-dark"); err != nil {
 			t.Fatal(err)
 		}
@@ -276,7 +277,7 @@ func TestThemePickerFollowsWhatIsOnScreen(t *testing.T) {
 	broken := filepath.Join(configDir, "goat", "theme.json")
 	os.MkdirAll(filepath.Dir(broken), 0o700)
 	os.WriteFile(broken, []byte(`{"styles":`), 0o600)
-	captureStdout(t, func() { applyTheme() })
+	testutil.CaptureStdout(t, func() { applyTheme() })
 	if currentThemeSetting() != "default" {
 		t.Fatalf("expected the default theme in use, got %q", currentThemeSetting())
 	}
@@ -291,7 +292,7 @@ func TestThemeFileUnderHomeIsSavedWithTilde(t *testing.T) {
 	file := filepath.Join(home, "dotfiles", "goat-theme.json")
 	os.MkdirAll(filepath.Dir(file), 0o700)
 	os.WriteFile(file, []byte(`{"styles": {}}`), 0o600)
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		if err := switchTheme(file); err != nil {
 			t.Fatal(err)
 		}

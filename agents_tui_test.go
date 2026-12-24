@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
 	"github.com/azs06/goat/internal/workspace"
 )
@@ -21,15 +22,15 @@ import (
 func TestSubagentsInTheTerminal(t *testing.T) {
 	fake := newRoutedAnthropic(t, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").
-				toolUse("tm1", tools.SpawnAgent, `{"description":"kid helper","prompt":"[[kid]] say hi","background":true}`).
-				toolUse("tm2", tools.SpawnAgent, `{"description":"slow worker","prompt":"[[slow]] take your time","background":true}`).
-				stop("tool_use", ""),
-			newSSE("m2").text("Spawned both.").stop("end_turn", ""),
+			testutil.NewSSE("m1").
+				ToolUse("tm1", tools.SpawnAgent, `{"description":"kid helper","prompt":"[[kid]] say hi","background":true}`).
+				ToolUse("tm2", tools.SpawnAgent, `{"description":"slow worker","prompt":"[[slow]] take your time","background":true}`).
+				Stop("tool_use", ""),
+			testutil.NewSSE("m2").Text("Spawned both.").Stop("end_turn", ""),
 		},
 		"[[kid]]": {
-			newSSE("k1").text("hi from kid").stop("end_turn", ""),
-			newSSE("k2").text("kid got your message").stop("end_turn", ""),
+			testutil.NewSSE("k1").Text("hi from kid").Stop("end_turn", ""),
+			testutil.NewSSE("k2").Text("kid got your message").Stop("end_turn", ""),
 		},
 		"[[slow]]": {blockStream},
 	})
@@ -82,12 +83,12 @@ func TestSubagentsInTheTerminal(t *testing.T) {
 	}
 	// The second turn of a1 carried the user's message.
 	kid := fake.requests("[[kid]]")
-	if len(kid) != 2 || !strings.Contains(kid[1].raw, "hello kid") {
+	if len(kid) != 2 || !strings.Contains(kid[1].Raw, "hello kid") {
 		t.Fatalf("expected a1's second request to carry the message, got %d requests", len(kid))
 	}
 	// Main got nothing typed in the attach view.
 	for _, req := range fake.requests("[[main]]") {
-		if strings.Contains(req.raw, "hello kid") {
+		if strings.Contains(req.Raw, "hello kid") {
 			t.Fatal("the message for a1 reached main")
 		}
 	}
@@ -102,12 +103,12 @@ func TestSubagentsInTheTerminal(t *testing.T) {
 func TestSubagentApprovalInTheTerminal(t *testing.T) {
 	fake := newRoutedAnthropic(t, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").toolUse("tm1", tools.SpawnAgent, `{"description":"asker","prompt":"[[asker]] run it","mode":"general","background":true}`).stop("tool_use", ""),
-			newSSE("m2").text("Started.").stop("end_turn", ""),
+			testutil.NewSSE("m1").ToolUse("tm1", tools.SpawnAgent, `{"description":"asker","prompt":"[[asker]] run it","mode":"general","background":true}`).Stop("tool_use", ""),
+			testutil.NewSSE("m2").Text("Started.").Stop("end_turn", ""),
 		},
 		"[[asker]]": {
-			newSSE("s1").toolUse("ts1", "run_bash", `{"command":"echo approved-ok"}`).stop("tool_use", ""),
-			newSSE("s2").text("ran it").stop("end_turn", ""),
+			testutil.NewSSE("s1").ToolUse("ts1", "run_bash", `{"command":"echo approved-ok"}`).Stop("tool_use", ""),
+			testutil.NewSSE("s2").Text("ran it").Stop("end_turn", ""),
 		},
 	})
 	workDir := t.TempDir()
@@ -135,7 +136,7 @@ func TestSubagentApprovalInTheTerminal(t *testing.T) {
 		}
 	}
 	asker := fake.requests("[[asker]]")
-	if len(asker) != 2 || !strings.Contains(asker[1].raw, "approved-ok") {
+	if len(asker) != 2 || !strings.Contains(asker[1].Raw, "approved-ok") {
 		t.Fatalf("expected the approved command's output in a1's second request, got %d requests", len(asker))
 	}
 }
@@ -147,13 +148,13 @@ func TestSubagentApprovalInTheTerminal(t *testing.T) {
 func TestMidTurnAttachInTheTerminal(t *testing.T) {
 	fake := newRoutedAnthropic(t, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").toolUse("tm1", tools.SpawnAgent, `{"description":"kid helper","prompt":"[[kid]] look around"}`).stop("tool_use", ""),
-			newSSE("m2").text("Main done.").stop("end_turn", ""),
+			testutil.NewSSE("m1").ToolUse("tm1", tools.SpawnAgent, `{"description":"kid helper","prompt":"[[kid]] look around"}`).Stop("tool_use", ""),
+			testutil.NewSSE("m2").Text("Main done.").Stop("end_turn", ""),
 		},
 		"[[kid]]": {
-			newSSE("k1").toolUse("tk1", "read_dir", `{"path":"."}`).stop("tool_use", ""),
-			newSSE("k2").text("kid looked around").stop("end_turn", ""),
-			newSSE("k3").text("kid got your message").stop("end_turn", ""),
+			testutil.NewSSE("k1").ToolUse("tk1", "read_dir", `{"path":"."}`).Stop("tool_use", ""),
+			testutil.NewSSE("k2").Text("kid looked around").Stop("end_turn", ""),
+			testutil.NewSSE("k3").Text("kid got your message").Stop("end_turn", ""),
 		},
 	})
 	// The kid's first request waits until the user's message is in its inbox. Main
@@ -211,14 +212,14 @@ func TestMidTurnAttachInTheTerminal(t *testing.T) {
 		}
 	}
 	kid := fake.requests("[[kid]]")
-	if len(kid) != 3 || strings.Contains(kid[1].raw, "hello kid") || !strings.Contains(kid[2].raw, "hello kid") {
+	if len(kid) != 3 || strings.Contains(kid[1].Raw, "hello kid") || !strings.Contains(kid[2].Raw, "hello kid") {
 		t.Fatalf("expected the message in the kid's turn after its task, got %d requests", len(kid))
 	}
 	main := fake.requests("[[main]]")
 	if len(main) != 2 {
 		t.Fatalf("main made %d requests, want 2", len(main))
 	}
-	if !strings.Contains(main[1].raw, "kid looked around") || strings.Contains(main[1].raw, "kid got your message") || strings.Contains(main[1].raw, "hello kid") {
+	if !strings.Contains(main[1].Raw, "kid looked around") || strings.Contains(main[1].Raw, "kid got your message") || strings.Contains(main[1].Raw, "hello kid") {
 		t.Fatal("main should get the report of the kid's task and none of the user's chat with it")
 	}
 	if strings.Contains(out, "Interrupted") {

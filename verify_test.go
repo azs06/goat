@@ -12,16 +12,8 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 )
-
-// verifyTestResponses are a turn that writes a file, then ends; after a verify failure
-// the model writes again and ends again.
-func writeAndEnd(id string) []*provider.Response {
-	return []*provider.Response{
-		{ID: id + "-tools", Stop: provider.StopToolUse, ToolCalls: []provider.ToolCall{{ID: id + "-call", Name: "write_file", Arguments: `{"path": "out.txt", "content": "` + id + `"}`}}},
-		{ID: id + "-done", Stop: provider.StopEndTurn, Text: "done " + id},
-	}
-}
 
 // fakeVerify records its runs and fails the first failures of them.
 type fakeVerify struct {
@@ -40,7 +32,7 @@ func (f *fakeVerify) check(ctx context.Context) (string, error) {
 func TestVerifyRunsOnlyAfterAChange(t *testing.T) {
 	chdirForTest(t, t.TempDir())
 	verify := &fakeVerify{}
-	fake := &fakeProvider{name: provider.Anthropic, responses: []*provider.Response{
+	fake := &testutil.FakeProvider{ProviderName: provider.Anthropic, Responses: []*provider.Response{
 		{ID: "read", Stop: provider.StopToolUse, ToolCalls: []provider.ToolCall{{ID: "c1", Name: "read_dir", Arguments: `{"path": "."}`}}},
 		{ID: "preview", Stop: provider.StopToolUse, ToolCalls: []provider.ToolCall{{ID: "c2", Name: "write_file", Arguments: `{"path": "a.txt", "content": "x", "preview": true}`}}},
 		{ID: "done", Stop: provider.StopEndTurn, Text: "nothing changed"},
@@ -58,17 +50,17 @@ func TestVerifyRunsOnlyAfterAChange(t *testing.T) {
 func TestVerifyFailureGoesBackToTheModel(t *testing.T) {
 	chdirForTest(t, t.TempDir())
 	verify := &fakeVerify{failures: 1}
-	fake := &fakeProvider{name: provider.Anthropic, responses: append(writeAndEnd("one"), writeAndEnd("two")...)}
+	fake := &testutil.FakeProvider{ProviderName: provider.Anthropic, Responses: append(testutil.WriteAndEnd("one"), testutil.WriteAndEnd("two")...)}
 	captureActivity(t, func() {
 		if _, err := sendPromptStream(context.Background(), fake, "write it", conversationState{}, turnOptions{verify: verify.check}); err != nil {
 			t.Fatal(err)
 		}
 	})
-	if verify.runs != 2 || len(fake.requests) != 4 {
-		t.Fatalf("expected a failed and a passing run over 4 requests, got %d runs, %d requests", verify.runs, len(fake.requests))
+	if verify.runs != 2 || len(fake.Requests) != 4 {
+		t.Fatalf("expected a failed and a passing run over 4 requests, got %d runs, %d requests", verify.runs, len(fake.Requests))
 	}
 	// The failure goes as the next user message, after the model's finished reply.
-	failed := fake.requests[2]
+	failed := fake.Requests[2]
 	if failed.UserText != "verify failed: run 1" || len(failed.ToolResults) != 0 {
 		t.Fatalf("expected the failure as a user message, got %q with %d results", failed.UserText, len(failed.ToolResults))
 	}
@@ -79,9 +71,9 @@ func TestVerifyGivesUpAfterTheLastRun(t *testing.T) {
 	verify := &fakeVerify{failures: 10}
 	var responses []*provider.Response
 	for _, id := range []string{"a", "b", "c", "d"} {
-		responses = append(responses, writeAndEnd(id)...)
+		responses = append(responses, testutil.WriteAndEnd(id)...)
 	}
-	fake := &fakeProvider{name: provider.Anthropic, responses: responses}
+	fake := &testutil.FakeProvider{ProviderName: provider.Anthropic, Responses: responses}
 	captureActivity(t, func() {
 		_, err := sendPromptStream(context.Background(), fake, "write it", conversationState{}, turnOptions{verify: verify.check})
 		if !errors.Is(err, errVerifyFailed) || !strings.Contains(err.Error(), "after 3 runs") {
@@ -96,7 +88,7 @@ func TestVerifyGivesUpAfterTheLastRun(t *testing.T) {
 func TestVerifyStopsWhenTheModelGivesUp(t *testing.T) {
 	chdirForTest(t, t.TempDir())
 	verify := &fakeVerify{failures: 10}
-	fake := &fakeProvider{name: provider.Anthropic, responses: append(writeAndEnd("a"),
+	fake := &testutil.FakeProvider{ProviderName: provider.Anthropic, Responses: append(testutil.WriteAndEnd("a"),
 		&provider.Response{ID: "explain", Stop: provider.StopEndTurn, Text: "That failure is not mine to fix."})}
 	captureActivity(t, func() {
 		_, err := sendPromptStream(context.Background(), fake, "write it", conversationState{}, turnOptions{verify: verify.check})
@@ -116,7 +108,7 @@ func TestVerifyInterruptionEndsTheTurn(t *testing.T) {
 		cancel()
 		return "", context.Canceled
 	}
-	fake := &fakeProvider{name: provider.Anthropic, responses: writeAndEnd("a")}
+	fake := &testutil.FakeProvider{ProviderName: provider.Anthropic, Responses: testutil.WriteAndEnd("a")}
 	captureActivity(t, func() {
 		if _, err := sendPromptStream(ctx, fake, "write it", conversationState{}, turnOptions{verify: interrupted}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("got %v", err)
@@ -165,7 +157,7 @@ func TestVerifyCommandComesFromConfigJSONByWorkspace(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	writeConfigFile(t, configDir, "config.json", `{
+	testutil.WriteFile(t, configDir, "config.json", `{
   "verify": {
     "`+filepath.ToSlash(workDir)+`": "go vet ./... && go test ./...",
     "~/elsewhere": "npm test"
@@ -213,7 +205,7 @@ func TestVerifySettingErrors(t *testing.T) {
 		{`{"verify_timeout": 0}`, "verify_timeout must be a whole number"},
 	} {
 		configDir, _ := verifyConfigTest(t)
-		writeConfigFile(t, configDir, "config.json", test.content)
+		testutil.WriteFile(t, configDir, "config.json", test.content)
 		if _, _, err := loadConfigFile(); err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: expected %q, got %v", test.content, test.want, err)
 		}
@@ -287,7 +279,7 @@ func TestVerifyRunsTheRealCommandAfterAChange(t *testing.T) {
 	setVerifyCommands(map[string]string{workDir: `grep -q fixed out.txt`})
 	sessionSaver = func(string, savedSession) error { return nil }
 	t.Cleanup(func() { sessionSaver = writeSessionFile })
-	fake := &fakeProvider{name: provider.Anthropic, responses: []*provider.Response{
+	fake := &testutil.FakeProvider{ProviderName: provider.Anthropic, Responses: []*provider.Response{
 		{ID: "w1", Stop: provider.StopToolUse, ToolCalls: []provider.ToolCall{{ID: "c1", Name: "write_file", Arguments: `{"path": "out.txt", "content": "broken"}`}}},
 		{ID: "d1", Stop: provider.StopEndTurn, Text: "Done."},
 		{ID: "w2", Stop: provider.StopToolUse, ToolCalls: []provider.ToolCall{{ID: "c2", Name: "write_file", Arguments: `{"path": "out.txt", "content": "fixed"}`}}},
@@ -303,7 +295,7 @@ func TestVerifyRunsTheRealCommandAfterAChange(t *testing.T) {
 	if !strings.Contains(out, "Verify(grep -q fixed out.txt)") || !strings.Contains(out, "Passed") {
 		t.Fatalf("expected the verify runs in the transcript:\n%s", out)
 	}
-	failure := fake.requests[2].UserText
+	failure := fake.Requests[2].UserText
 	if !strings.HasPrefix(failure, verifyFailedNote) || !strings.Contains(failure, "Command: grep -q fixed out.txt") || !strings.Contains(failure, "exit status 1") {
 		t.Fatalf("expected the failure sent to the model, got %q", failure)
 	}
@@ -317,18 +309,18 @@ func TestVerifyRunsTheRealCommandAfterAChange(t *testing.T) {
 
 	// Plan mode changes nothing, so it runs no check.
 	cfg.planMode = true
-	fake.responses = writeAndEnd("plan")
+	fake.Responses = testutil.WriteAndEnd("plan")
 	captureActivity(t, func() { runPrompt(context.Background(), cfg, "plan it") })
 	if after := recentToolRuns(mustHistory(t)); after[0].call.ToolName == verifyToolName {
 		t.Fatalf("expected no verify run in plan mode, got %+v", after[0])
 	}
 }
 
-// captureActivity is captureStdout that also captures tool calls and verify runs, which
+// captureActivity is testutil.CaptureStdout that also captures tool calls and verify runs, which
 // go to activityOut.
 func captureActivity(t *testing.T, fn func()) string {
 	t.Helper()
-	return captureStdout(t, func() {
+	return testutil.CaptureStdout(t, func() {
 		saved := activityOut
 		activityOut = os.Stdout
 		defer func() { activityOut = saved }()
@@ -347,7 +339,7 @@ func mustHistory(t *testing.T) []historyEntry {
 
 // recoveryTurn is a fake Claude whose requests fail with a context overflow at the
 // given request numbers (counting from 1), after which goat compacts and retries.
-func recoveryTurn(overflowAt []int, responses ...*provider.Response) *fakeProvider {
+func recoveryTurn(overflowAt []int, responses ...*provider.Response) *testutil.FakeProvider {
 	moved := provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}
 	for _, resp := range responses {
 		resp.Conversation = moved
@@ -360,7 +352,7 @@ func recoveryTurn(overflowAt []int, responses ...*provider.Response) *fakeProvid
 		}
 		errs = append(errs, err)
 	}
-	return &fakeProvider{name: provider.Anthropic, summary: "s", sendErrs: errs, responses: responses}
+	return &testutil.FakeProvider{ProviderName: provider.Anthropic, Summary: "s", SendErrs: errs, Responses: responses}
 }
 
 // verifyLog makes the verify command append a line to verify.log, failing when fail
@@ -392,8 +384,8 @@ func TestVerifyChecksChangesMadeBeforeARecovery(t *testing.T) {
 			t.Fatalf("expected the retry to succeed, got %v", err)
 		}
 	})
-	if len(p.requests) != 3 {
-		t.Fatalf("expected the turn, the failed round and the retry, got %d requests", len(p.requests))
+	if len(p.Requests) != 3 {
+		t.Fatalf("expected the turn, the failed round and the retry, got %d requests", len(p.Requests))
 	}
 	if runs() != 1 {
 		t.Fatalf("the file written before the retry should still be checked, got %d runs", runs())

@@ -2,10 +2,11 @@ package main
 
 import (
 	"context"
-	"io"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/azs06/goat/internal/testutil"
 )
 
 func outputTestHistory(t *testing.T) {
@@ -33,7 +34,7 @@ func TestRecentToolRunsAndOutput(t *testing.T) {
 	}
 
 	cfg := &config{}
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := commandOutput(context.Background(), cfg, []string{"2"}); err != nil {
 			t.Fatal(err)
 		}
@@ -54,7 +55,7 @@ func TestCopyAndExport(t *testing.T) {
 	t.Cleanup(func() { clipboardWriter = previous })
 
 	cfg := &config{}
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		if err := commandCopy(context.Background(), cfg, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -78,25 +79,4 @@ func TestCopyAndExport(t *testing.T) {
 	if err := commandExport(context.Background(), cfg, []string{".goat/x.md"}); err == nil {
 		t.Error("expected exporting into .goat to fail")
 	}
-}
-
-// captureStdout returns what fn prints to stdout.
-func captureStdout(t *testing.T, fn func()) string {
-	t.Helper()
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	original := os.Stdout
-	os.Stdout = writer
-	done := make(chan string)
-	go func() {
-		data, _ := io.ReadAll(reader)
-		done <- string(data)
-	}()
-	defer func() { os.Stdout = original }()
-	fn()
-	writer.Close()
-	os.Stdout = original
-	return <-done
 }

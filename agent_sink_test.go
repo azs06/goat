@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 // recordingSink keeps what a turn shows, the way a subagent's sink does.
@@ -64,7 +65,7 @@ func captureTerminal(t *testing.T, fn func()) string {
 func TestSinkTurnWritesNothingToTheTerminal(t *testing.T) {
 	chdirForTest(t, t.TempDir())
 	// Color on, so a stray spinner or markdown render would write.
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	previous := activeConversationID
 	t.Cleanup(func() { activeConversationID = previous })
 	activeConversationID = "c-main"
@@ -75,10 +76,10 @@ func TestSinkTurnWritesNothingToTheTerminal(t *testing.T) {
 	}
 	os.WriteFile("long.txt", []byte(strings.Join(long, "\n")+"\n"), 0o644)
 	script, _ := json.Marshal(map[string]string{"code": `async () => (await goat.read_file({ path: "long.txt", limit: 2 })).length`})
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").text("Let me **look**.\n").toolUse("toolu_1", "run_code", string(script)).stop("tool_use", ""),
-		newSSE("msg_2").text("Reading it all.").toolUse("toolu_2", "read_file", `{"path":"long.txt"}`).stop("tool_use", ""),
-		newSSE("msg_3").text("Done.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").Text("Let me **look**.\n").ToolUse("toolu_1", "run_code", string(script)).Stop("tool_use", ""),
+		testutil.NewSSE("msg_2").Text("Reading it all.").ToolUse("toolu_2", "read_file", `{"path":"long.txt"}`).Stop("tool_use", ""),
+		testutil.NewSSE("msg_3").Text("Done.").Stop("end_turn", ""),
 	)
 	sink := &recordingSink{}
 	var waited atomic.Int64
@@ -95,7 +96,7 @@ func TestSinkTurnWritesNothingToTheTerminal(t *testing.T) {
 		},
 	}
 	out := captureTerminal(t, func() {
-		if _, err := sendPromptStream(context.Background(), fake.provider(true), "look around", conversationState{}, opts); err != nil {
+		if _, err := sendPromptStream(context.Background(), fake.Provider(true), "look around", conversationState{}, opts); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -127,15 +128,15 @@ func TestSinkTurnWritesNothingToTheTerminal(t *testing.T) {
 		}
 	}
 	// The long read was shortened for the model, and its note numbers the output.
-	result := toolResultText(lastToolResult(t, fake.request(2)))
+	result := toolResultText(lastToolResult(t, fake.Request(2)))
 	if !strings.Contains(result, "read_output with output 2 shows all of it") {
 		t.Errorf("expected the shortened note for output 2, got %q", result[max(0, len(result)-200):])
 	}
 }
 
 func TestTerminalSinkEndsPlainTextWithANewline(t *testing.T) {
-	withToolTestColor(t, false)
-	out := captureStdout(t, func() {
+	testutil.WithColor(t, false)
+	out := testutil.CaptureStdout(t, func() {
 		sink := &terminalSink{}
 		sink.Status("Thinking")
 		sink.EndText()

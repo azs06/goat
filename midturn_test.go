@@ -11,16 +11,16 @@ import (
 	"strings"
 	"testing"
 
-	"go.uber.org/goleak"
-
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
+	"go.uber.org/goleak"
 )
 
 func TestQueueRunsAgentsAndReadOnlyCommandsAtMainsPause(t *testing.T) {
 	resetTurnQueue(t)
-	withColor(t, true)
+	testutil.WithColor(t, true)
 
 	// Outside main's turn nothing is taken for a pause.
 	typeQueueKeys("/ps\r")
@@ -89,7 +89,7 @@ func midTurnSetup(t *testing.T, scripts map[string][]string, held ...string) (*c
 // midTurnSetupWith is midTurnSetup with the manager's limits.
 func midTurnSetupWith(t *testing.T, limits subagent.Config, scripts map[string][]string, held ...string) (*config, *agentHost, *routedAnthropic, map[string]chan struct{}) {
 	t.Helper()
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	resetTurnQueue(t)
 	fake := newRoutedAnthropic(t, scripts)
 	holds := map[string]chan struct{}{}
@@ -120,7 +120,7 @@ func runPromptAsync(ctx context.Context, cfg *config, prompt string) <-chan erro
 func agentByID(t *testing.T, h *agentHost, id string) *subagent.Agent {
 	t.Helper()
 	var a *subagent.Agent
-	waitFor(t, id+" to exist", func() bool {
+	testutil.WaitFor(t, id+" to exist", func() bool {
 		var err error
 		a, err = h.m.Get(id)
 		return err == nil
@@ -131,22 +131,22 @@ func agentByID(t *testing.T, h *agentHost, id string) *subagent.Agent {
 func TestFollowRunsMidTurnCommandsWithoutWaitingForTheAgent(t *testing.T) {
 	cfg, h, fake, holds := midTurnSetup(t, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").toolUse("tm1", tools.SpawnAgent, `{"description":"kid helper","prompt":"[[kid]] look"}`).stop("tool_use", ""),
-			newSSE("m2").text("Main done.").stop("end_turn", ""),
+			testutil.NewSSE("m1").ToolUse("tm1", tools.SpawnAgent, `{"description":"kid helper","prompt":"[[kid]] look"}`).Stop("tool_use", ""),
+			testutil.NewSSE("m2").Text("Main done.").Stop("end_turn", ""),
 		},
-		"[[kid]]": {newSSE("k1").text("kid report").stop("end_turn", "")},
+		"[[kid]]": {testutil.NewSSE("k1").Text("kid report").Stop("end_turn", "")},
 	}, "[[kid]]")
 	before := midTurnRuns.Load()
 
 	var err error
 	out := captureTerminal(t, func() {
 		result := runPromptAsync(context.Background(), cfg, "[[main]] ask the kid")
-		waitFor(t, "the kid's request", func() bool { return len(fake.requests("[[kid]]")) == 1 })
+		testutil.WaitFor(t, "the kid's request", func() bool { return len(fake.requests("[[kid]]")) == 1 })
 		a := agentByID(t, h, "a1")
 		typeQueueKeys("/agents log a1\r")
 		typeQueueKeys("/model nope\r")
 		typeQueueKeys("/ps\r")
-		waitFor(t, "both commands", func() bool { return midTurnRuns.Load() == before+2 })
+		testutil.WaitFor(t, "both commands", func() bool { return midTurnRuns.Load() == before+2 })
 		if !a.State().Busy() || len(fake.requests("[[main]]")) != 1 {
 			t.Errorf("the commands should run while main follows the running agent: %s, %d main requests", a.State(), len(fake.requests("[[main]]")))
 		}
@@ -187,27 +187,27 @@ func TestFollowRunsMidTurnCommandsWithoutWaitingForTheAgent(t *testing.T) {
 func TestGroupFollowRunsMidTurnCommandsWithoutWaitingForTheAgents(t *testing.T) {
 	cfg, h, fake, holds := midTurnSetup(t, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").
-				toolUse("tm1", tools.SpawnAgent, `{"description":"one","prompt":"[[c1]] look"}`).
-				toolUse("tm2", tools.SpawnAgent, `{"description":"two","prompt":"[[c2]] look"}`).
-				stop("tool_use", ""),
-			newSSE("m2").text("Main done.").stop("end_turn", ""),
+			testutil.NewSSE("m1").
+				ToolUse("tm1", tools.SpawnAgent, `{"description":"one","prompt":"[[c1]] look"}`).
+				ToolUse("tm2", tools.SpawnAgent, `{"description":"two","prompt":"[[c2]] look"}`).
+				Stop("tool_use", ""),
+			testutil.NewSSE("m2").Text("Main done.").Stop("end_turn", ""),
 		},
-		"[[c1]]": {newSSE("c1").text("report one").stop("end_turn", "")},
-		"[[c2]]": {newSSE("c2").text("report two").stop("end_turn", "")},
+		"[[c1]]": {testutil.NewSSE("c1").Text("report one").Stop("end_turn", "")},
+		"[[c2]]": {testutil.NewSSE("c2").Text("report two").Stop("end_turn", "")},
 	}, "[[c1]]", "[[c2]]")
 	before := midTurnRuns.Load()
 
 	var err error
 	out := captureTerminal(t, func() {
 		result := runPromptAsync(context.Background(), cfg, "[[main]] ask both")
-		waitFor(t, "both requests", func() bool {
+		testutil.WaitFor(t, "both requests", func() bool {
 			return len(fake.requests("[[c1]]")) == 1 && len(fake.requests("[[c2]]")) == 1
 		})
 		a1, a2 := agentByID(t, h, "a1"), agentByID(t, h, "a2")
 		typeQueueKeys("/agents log a2\r")
 		typeQueueKeys("/ps\r")
-		waitFor(t, "both commands", func() bool { return midTurnRuns.Load() == before+2 })
+		testutil.WaitFor(t, "both commands", func() bool { return midTurnRuns.Load() == before+2 })
 		if !a1.State().Busy() || !a2.State().Busy() {
 			t.Errorf("the commands should run while the group runs: %s %s", a1.State(), a2.State())
 		}
@@ -233,20 +233,20 @@ func TestGroupFollowRunsMidTurnCommandsWithoutWaitingForTheAgents(t *testing.T) 
 func TestWaitToolRunsMidTurnCommands(t *testing.T) {
 	cfg, h, fake, holds := midTurnSetup(t, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").toolUse("tm1", tools.SpawnAgent, `{"description":"bg","prompt":"[[bg]] look","background":true}`).stop("tool_use", ""),
-			newSSE("m2").toolUse("tm2", tools.WaitAgents, `{}`).stop("tool_use", ""),
-			newSSE("m3").text("Main done.").stop("end_turn", ""),
+			testutil.NewSSE("m1").ToolUse("tm1", tools.SpawnAgent, `{"description":"bg","prompt":"[[bg]] look","background":true}`).Stop("tool_use", ""),
+			testutil.NewSSE("m2").ToolUse("tm2", tools.WaitAgents, `{}`).Stop("tool_use", ""),
+			testutil.NewSSE("m3").Text("Main done.").Stop("end_turn", ""),
 		},
-		"[[bg]]": {newSSE("b1").text("bg report").stop("end_turn", "")},
+		"[[bg]]": {testutil.NewSSE("b1").Text("bg report").Stop("end_turn", "")},
 	}, "[[bg]]")
 	before := midTurnRuns.Load()
 	var err error
 	captureTerminal(t, func() {
 		result := runPromptAsync(context.Background(), cfg, "[[main]] wait for it")
-		waitFor(t, "main's wait", func() bool { return len(fake.requests("[[main]]")) == 2 && len(fake.requests("[[bg]]")) == 1 })
+		testutil.WaitFor(t, "main's wait", func() bool { return len(fake.requests("[[main]]")) == 2 && len(fake.requests("[[bg]]")) == 1 })
 		a := agentByID(t, h, "a1")
 		typeQueueKeys("/ps\r")
-		waitFor(t, "the command", func() bool { return midTurnRuns.Load() == before+1 })
+		testutil.WaitFor(t, "the command", func() bool { return midTurnRuns.Load() == before+1 })
 		if !a.State().Busy() {
 			t.Errorf("the command should run while main waits: %s", a.State())
 		}
@@ -271,22 +271,22 @@ func attachMidTurn(t *testing.T, ctx context.Context, cfg *config, h *agentHost,
 	startKeyCapture(context.Background(), input)
 	t.Cleanup(stopKeyCapture)
 	result := runPromptAsync(ctx, cfg, "[[main]] ask the kid")
-	waitFor(t, "the kid's request", func() bool { return len(fake.requests("[[kid]]")) == 1 })
+	testutil.WaitFor(t, "the kid's request", func() bool { return len(fake.requests("[[kid]]")) == 1 })
 	a := agentByID(t, h, "a1")
 	turnQueue.mu.Lock()
 	turnQueue.items = append(turnQueue.items, "note for main", "/agents a1")
 	turnQueue.editor.setText("half")
 	turnQueue.mu.Unlock()
 	nudgeLineQueued()
-	waitFor(t, "the attach view", func() bool { return h.m.Attached() == "a1" && queueEditorEmpty() })
+	testutil.WaitFor(t, "the attach view", func() bool { return h.m.Attached() == "a1" && queueEditorEmpty() })
 	return result, keys, a
 }
 
 func kidScripts(kid ...string) map[string][]string {
 	return map[string][]string{
 		"[[main]]": {
-			newSSE("m1").toolUse("tm1", tools.SpawnAgent, `{"description":"kid helper","prompt":"[[kid]] look"}`).stop("tool_use", ""),
-			newSSE("m2").text("Main done.").stop("end_turn", ""),
+			testutil.NewSSE("m1").ToolUse("tm1", tools.SpawnAgent, `{"description":"kid helper","prompt":"[[kid]] look"}`).Stop("tool_use", ""),
+			testutil.NewSSE("m2").Text("Main done.").Stop("end_turn", ""),
 		},
 		"[[kid]]": kid,
 	}
@@ -294,8 +294,8 @@ func kidScripts(kid ...string) map[string][]string {
 
 func TestMidTurnAttachMessagesTheAgentAndReturnsToTheTurn(t *testing.T) {
 	cfg, h, fake, holds := midTurnSetup(t, kidScripts(
-		newSSE("k1").text("kid working").stop("end_turn", ""),
-		newSSE("k2").text("kid got your message").stop("end_turn", ""),
+		testutil.NewSSE("k1").Text("kid working").Stop("end_turn", ""),
+		testutil.NewSSE("k2").Text("kid got your message").Stop("end_turn", ""),
 	), "[[kid]]")
 
 	var err error
@@ -303,9 +303,9 @@ func TestMidTurnAttachMessagesTheAgentAndReturnsToTheTurn(t *testing.T) {
 	out := captureTerminal(t, func() {
 		result, keys, a := attachMidTurn(t, context.Background(), cfg, h, fake)
 		io.WriteString(keys, "hello kid\r")
-		waitFor(t, "the message in the inbox", func() bool { return a.Info().Inbox == 1 })
+		testutil.WaitFor(t, "the message in the inbox", func() bool { return a.Info().Inbox == 1 })
 		close(holds["[[kid]]"])
-		waitFor(t, "the kid's answer", func() bool {
+		testutil.WaitFor(t, "the kid's answer", func() bool {
 			return a.State() == subagent.Idle && a.Report() == "kid got your message"
 		})
 		if n := len(fake.requests("[[main]]")); n != 1 {
@@ -342,11 +342,11 @@ func TestMidTurnAttachMessagesTheAgentAndReturnsToTheTurn(t *testing.T) {
 		t.Errorf("main should get the report of the turn it followed: %s", results)
 	}
 	// What was queued for main went to main; the agent got only its message.
-	if !strings.Contains(main[1].raw, "note for main") || strings.Contains(main[1].raw, "hello kid") {
+	if !strings.Contains(main[1].Raw, "note for main") || strings.Contains(main[1].Raw, "hello kid") {
 		t.Errorf("main's queued line should steer main, without the agent's message")
 	}
 	kid := fake.requests("[[kid]]")
-	if len(kid) != 2 || !strings.Contains(kid[1].raw, "hello kid") || strings.Contains(kid[1].raw, "note for main") {
+	if len(kid) != 2 || !strings.Contains(kid[1].Raw, "hello kid") || strings.Contains(kid[1].Raw, "note for main") {
 		t.Errorf("the kid's second request should carry only its message")
 	}
 	if partial != "half" {
@@ -357,7 +357,7 @@ func TestMidTurnAttachMessagesTheAgentAndReturnsToTheTurn(t *testing.T) {
 func TestCtrlCInMidTurnAttachLeavesTheTurnRunning(t *testing.T) {
 	ignore := goleak.IgnoreCurrent()
 	cfg, h, fake, holds := midTurnSetup(t, kidScripts(
-		newSSE("k1").text("kid report").stop("end_turn", ""),
+		testutil.NewSSE("k1").Text("kid report").Stop("end_turn", ""),
 	), "[[kid]]")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -370,7 +370,7 @@ func TestCtrlCInMidTurnAttachLeavesTheTurnRunning(t *testing.T) {
 		defer keys.Close()
 		// The turn's Ctrl-C, as handleInput's notifyInterrupt delivers it.
 		deliverInterrupt(cancel)
-		waitFor(t, "the attach view to close", func() bool { return midTurnRuns.Load() == before+1 && h.m.Attached() == "" })
+		testutil.WaitFor(t, "the attach view to close", func() bool { return midTurnRuns.Load() == before+1 && h.m.Attached() == "" })
 		if ctx.Err() != nil {
 			t.Error("Ctrl-C in the attach view cancelled main's turn")
 		}
@@ -383,7 +383,7 @@ func TestCtrlCInMidTurnAttachLeavesTheTurnRunning(t *testing.T) {
 		turnQueue.mu.Unlock()
 		// Commands still run at main's pauses after the view closed.
 		io.WriteString(keys, "/ps\r")
-		waitFor(t, "a command after the view closed", func() bool { return midTurnRuns.Load() == before+2 })
+		testutil.WaitFor(t, "a command after the view closed", func() bool { return midTurnRuns.Load() == before+2 })
 		close(holds["[[kid]]"])
 		err = <-result
 		stopKeyCapture()
@@ -422,7 +422,7 @@ func TestCtrlCInMidTurnAttachLeavesTheTurnRunning(t *testing.T) {
 }
 
 func TestAwayEventsAreSummedUp(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	_, h := uiTestHost(t, blockingRunner(false))
 	a := spawnTest(t, h, "busy", "go")
 	ring := a.Ring()
@@ -448,9 +448,9 @@ func TestAwayEventsAreSummedUp(t *testing.T) {
 func TestMidTurnPlanAppliesToMainsNextToolCall(t *testing.T) {
 	cfg, _, fake, _ := midTurnSetup(t, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").toolUse("tm1", "read_dir", `{"path":"."}`).stop("tool_use", ""),
-			newSSE("m2").toolUse("tm2", "write_file", `{"path":"made.txt","content":"x"}`).stop("tool_use", ""),
-			newSSE("m3").text("Main done.").stop("end_turn", ""),
+			testutil.NewSSE("m1").ToolUse("tm1", "read_dir", `{"path":"."}`).Stop("tool_use", ""),
+			testutil.NewSSE("m2").ToolUse("tm2", "write_file", `{"path":"made.txt","content":"x"}`).Stop("tool_use", ""),
+			testutil.NewSSE("m3").Text("Main done.").Stop("end_turn", ""),
 		},
 	})
 	before := midTurnRuns.Load()
@@ -482,9 +482,9 @@ func TestMidTurnPlanOffVerifiesTheTurnsChanges(t *testing.T) {
 	t.Setenv("GOAT_VERIFY", "touch "+filepath.ToSlash(marker))
 	cfg, _, _, _ := midTurnSetup(t, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").toolUse("tm1", "read_dir", `{"path":"."}`).stop("tool_use", ""),
-			newSSE("m2").toolUse("tm2", "write_file", `{"path":"made.txt","content":"x"}`).stop("tool_use", ""),
-			newSSE("m3").text("Main done.").stop("end_turn", ""),
+			testutil.NewSSE("m1").ToolUse("tm1", "read_dir", `{"path":"."}`).Stop("tool_use", ""),
+			testutil.NewSSE("m2").ToolUse("tm2", "write_file", `{"path":"made.txt","content":"x"}`).Stop("tool_use", ""),
+			testutil.NewSSE("m3").Text("Main done.").Stop("end_turn", ""),
 		},
 	})
 	cfg.planMode = true
@@ -507,8 +507,8 @@ func TestMidTurnPlanOnPutsOffTheVerify(t *testing.T) {
 	t.Setenv("GOAT_VERIFY", "touch "+filepath.ToSlash(marker))
 	cfg, _, _, _ := midTurnSetup(t, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").toolUse("tm1", "write_file", `{"path":"made.txt","content":"x"}`).stop("tool_use", ""),
-			newSSE("m2").text("Main done.").stop("end_turn", ""),
+			testutil.NewSSE("m1").ToolUse("tm1", "write_file", `{"path":"made.txt","content":"x"}`).Stop("tool_use", ""),
+			testutil.NewSSE("m2").Text("Main done.").Stop("end_turn", ""),
 		},
 	})
 	typeQueueKeys("/plan on\r")

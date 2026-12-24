@@ -8,13 +8,14 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
 )
 
 // /approve off reaches the subagents, even after goat was started with --yes; it also
 // ends the "always" answered to any of them.
 func TestApproveOffAsksAgainForSubagents(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	cfg := &config{approver: &bashApprover{}}
 	// As --yes or GOAT_AUTO_APPROVE_BASH sets it.
 	cfg.approver.autoApprove.Store(true)
@@ -89,11 +90,11 @@ func TestAttachApprovalWaitsWhileTextIsTyped(t *testing.T) {
 // when another agent finishing made the prompt give way: what the user goes on typing
 // would become the answer.
 func TestIdleApprovalWaitsWhileTextIsTyped(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{
 		"[[bg]]": {
-			newSSE("g1").toolUse("tg1", "run_bash", `{"command":"echo bg > bg.txt"}`).stop("tool_use", ""),
-			newSSE("g2").text("bg done").stop("end_turn", ""),
+			testutil.NewSSE("g1").ToolUse("tg1", "run_bash", `{"command":"echo bg > bg.txt"}`).Stop("tool_use", ""),
+			testutil.NewSSE("g2").Text("bg done").Stop("end_turn", ""),
 		},
 	})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
@@ -102,7 +103,7 @@ func TestIdleApprovalWaitsWhileTextIsTyped(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, _ := h.m.Get("a1")
-	waitFor(t, "the approval request", func() bool { return a.State() == subagent.WaitingApproval })
+	testutil.WaitFor(t, "the approval request", func() bool { return a.State() == subagent.WaitingApproval })
 	cfg.input.partial = "half a sentence"
 	captureTerminal(t, func() { serveIdleApprovals(cfg) })
 	if a.State() != subagent.WaitingApproval || cfg.input.partial != "half a sentence" {

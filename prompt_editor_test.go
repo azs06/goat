@@ -10,6 +10,7 @@ import (
 
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 func completionNames(items []completion) []string {
@@ -110,7 +111,7 @@ func TestPromptEditorEditing(t *testing.T) {
 }
 
 func TestPromptEditorRenderShowsMenuInPlaceOfFooter(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	e := &promptEditor{}
 	typeKeys(t, e, "/", "u")
 	out := e.render("FOOTER", 40)
@@ -131,7 +132,7 @@ func TestPromptEditorRenderShowsMenuInPlaceOfFooter(t *testing.T) {
 }
 
 func TestPromptEditorRenderWrapsLongInput(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	e := &promptEditor{}
 	// Rows hold 9 cells: the 2-cell prefix and 7 letters, then the indent and "h".
 	e.setText("abcdefgh")
@@ -201,7 +202,7 @@ func TestPromptEditorPasteKeepsLineBreaks(t *testing.T) {
 }
 
 func TestPromptEditorRenderMultiLine(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	e := &promptEditor{}
 	e.setText("one\ntwo")
 	out := style.StripANSI(e.render("F", 40))
@@ -211,7 +212,7 @@ func TestPromptEditorRenderMultiLine(t *testing.T) {
 }
 
 func TestArgumentCompletions(t *testing.T) {
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 	cfg := &config{model: provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}, reasoningEffort: provider.EffortHigh, providers: map[string]provider.Provider{}}
 	previous := argumentCompletions
 	argumentCompletions = commandArgumentCompletions(cfg)

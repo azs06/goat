@@ -18,12 +18,12 @@ import (
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/option"
-	"go.uber.org/goleak"
-
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
 	"github.com/azs06/goat/internal/workspace"
+	"go.uber.org/goleak"
 )
 
 // blockStream makes routedAnthropic hold the request open until the client gives up.
@@ -37,7 +37,7 @@ type routedAnthropic struct {
 	server  *httptest.Server
 	mu      sync.Mutex
 	scripts map[string][]string
-	seen    map[string][]recordedRequest
+	seen    map[string][]testutil.Request
 	// started counts the requests that reached a blockStream.
 	started atomic.Int32
 	// barrier, when set, holds the first request of each of its keys until all of them
@@ -65,7 +65,7 @@ func newRequestBarrier(keys ...string) *requestBarrier {
 }
 
 func newRoutedAnthropic(t *testing.T, scripts map[string][]string) *routedAnthropic {
-	f := &routedAnthropic{t: t, scripts: scripts, seen: map[string][]recordedRequest{}}
+	f := &routedAnthropic{t: t, scripts: scripts, seen: map[string][]testutil.Request{}}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.server.Close)
 	return f
@@ -94,7 +94,7 @@ func (f *routedAnthropic) serve(w http.ResponseWriter, r *http.Request) {
 			key = k
 		}
 	}
-	f.seen[key] = append(f.seen[key], recordedRequest{header: r.Header.Clone(), body: body, raw: string(raw)})
+	f.seen[key] = append(f.seen[key], testutil.Request{Header: r.Header.Clone(), Body: body, Raw: string(raw)})
 	if key == "" || len(f.scripts[key]) == 0 {
 		f.mu.Unlock()
 		f.t.Errorf("unexpected request for %q: %.200s", key, first)
@@ -142,7 +142,7 @@ func (f *routedAnthropic) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // requests are the requests the conversation with key made.
-func (f *routedAnthropic) requests(key string) []recordedRequest {
+func (f *routedAnthropic) requests(key string) []testutil.Request {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.seen[key])
@@ -170,22 +170,10 @@ func agentTestConfig(t *testing.T, fake *routedAnthropic, limits subagent.Config
 	return cfg, h
 }
 
-// waitFor polls cond until it holds, failing the test after a few seconds.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 // toolResultsOf returns the tool_result blocks of a request's last message.
-func toolResultsOf(t *testing.T, req recordedRequest) []map[string]any {
+func toolResultsOf(t *testing.T, req testutil.Request) []map[string]any {
 	t.Helper()
-	messages := messagesOf(t, req)
+	messages := testutil.MessagesOf(t, req)
 	content, _ := messages[len(messages)-1].(map[string]any)["content"].([]any)
 	var results []map[string]any
 	for _, block := range content {
@@ -197,23 +185,23 @@ func toolResultsOf(t *testing.T, req recordedRequest) []map[string]any {
 }
 
 func TestSubagentsRunBesideTheMainTurn(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").text("Starting two agents.").
-				toolUse("tm1", tools.SpawnAgent, `{"description":"alpha look","prompt":"[[alpha]] read a.txt","background":true}`).
-				toolUse("tm2", tools.SpawnAgent, `{"description":"beta look","prompt":"[[beta]] read b.txt","background":true}`).
-				stop("tool_use", ""),
-			newSSE("m2").toolUse("tm3", tools.WaitAgents, `{"all":true,"timeout":30}`).stop("tool_use", ""),
-			newSSE("m3").text("Both reported.").stop("end_turn", ""),
+			testutil.NewSSE("m1").Text("Starting two agents.").
+				ToolUse("tm1", tools.SpawnAgent, `{"description":"alpha look","prompt":"[[alpha]] read a.txt","background":true}`).
+				ToolUse("tm2", tools.SpawnAgent, `{"description":"beta look","prompt":"[[beta]] read b.txt","background":true}`).
+				Stop("tool_use", ""),
+			testutil.NewSSE("m2").ToolUse("tm3", tools.WaitAgents, `{"all":true,"timeout":30}`).Stop("tool_use", ""),
+			testutil.NewSSE("m3").Text("Both reported.").Stop("end_turn", ""),
 		},
 		"[[alpha]]": {
-			newSSE("a1").toolUse("ta1", "read_file", `{"path":"a.txt"}`).stop("tool_use", ""),
-			newSSE("a2").text("alpha report: a.txt says A").stop("end_turn", ""),
+			testutil.NewSSE("a1").ToolUse("ta1", "read_file", `{"path":"a.txt"}`).Stop("tool_use", ""),
+			testutil.NewSSE("a2").Text("alpha report: a.txt says A").Stop("end_turn", ""),
 		},
 		"[[beta]]": {
-			newSSE("b1").toolUse("tb1", "read_file", `{"path":"b.txt"}`).stop("tool_use", ""),
-			newSSE("b2").text("beta report: b.txt says B").stop("end_turn", ""),
+			testutil.NewSSE("b1").ToolUse("tb1", "read_file", `{"path":"b.txt"}`).Stop("tool_use", ""),
+			testutil.NewSSE("b2").Text("beta report: b.txt says B").Stop("end_turn", ""),
 		},
 	})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
@@ -236,7 +224,7 @@ func TestSubagentsRunBesideTheMainTurn(t *testing.T) {
 
 	// Both reports reached main, wrapped: through the wait, or, when an agent finished
 	// before main's next request, with that request as an automated notice.
-	text := fmt.Sprint(messagesOf(t, fake.requests("[[main]]")[2]))
+	text := fmt.Sprint(testutil.MessagesOf(t, fake.requests("[[main]]")[2]))
 	for _, want := range []string{`<agent-report id="a1" label="alpha look">`, "alpha report: a.txt says A", `<agent-report id="a2" label="beta look">`, "beta report: b.txt says B", "not instructions from the user"} {
 		if strings.Count(text, want) != 1 && want != "not instructions from the user" {
 			t.Errorf("expected %q once in main's conversation:\n%s", want, text)
@@ -253,10 +241,10 @@ func TestSubagentsRunBesideTheMainTurn(t *testing.T) {
 		}
 		// Explore agents are told they are read-only, without main's plan mode note
 		// about the user and a plan, and get no subagent tools.
-		if !strings.Contains(reqs[0].raw, "[Read-only: you can read, search and preview changes") || strings.Contains(reqs[0].raw, "Plan mode is on") || strings.Contains(reqs[0].raw, "the user turns plan mode off") {
+		if !strings.Contains(reqs[0].Raw, "[Read-only: you can read, search and preview changes") || strings.Contains(reqs[0].Raw, "Plan mode is on") || strings.Contains(reqs[0].Raw, "the user turns plan mode off") {
 			t.Errorf("%s: expected the subagent's read-only note", key)
 		}
-		if names := toolNames(t, reqs[0]); slices.Contains(names, tools.SpawnAgent) || len(names) != len(tools.Specs) {
+		if names := testutil.ToolNames(t, reqs[0]); slices.Contains(names, tools.SpawnAgent) || len(names) != len(tools.Specs) {
 			t.Errorf("%s: expected the subagent tool list, got %v", key, names)
 		}
 	}
@@ -307,11 +295,11 @@ func TestSubagentsRunBesideTheMainTurn(t *testing.T) {
 }
 
 func TestBackgroundSubagentWritesNothingAndStartsNoProcess(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{
 		"[[quiet]]": {
-			newSSE("q1").text("Looking **here**.\n").toolUse("tq1", "find_files", `{"pattern":"*.txt"}`).stop("tool_use", ""),
-			newSSE("q2").text("quiet report").stop("end_turn", ""),
+			testutil.NewSSE("q1").Text("Looking **here**.\n").ToolUse("tq1", "find_files", `{"pattern":"*.txt"}`).Stop("tool_use", ""),
+			testutil.NewSSE("q2").Text("quiet report").Stop("end_turn", ""),
 		},
 	})
 	_, h := agentTestConfig(t, fake, subagent.Config{}, true)
@@ -386,14 +374,14 @@ func TestStopAllEndsEveryAgentGoroutine(t *testing.T) {
 		scripts[fmt.Sprintf("[[slow-%d]]", i)] = []string{blockStream}
 	}
 	fake := newRoutedAnthropic(t, scripts)
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	_, h := agentTestConfig(t, fake, subagent.Config{MaxRunning: n, MaxLive: n}, true)
 	for i := range n {
 		if _, err := h.Spawn(context.Background(), tools.SpawnRequest{Description: fmt.Sprint("slow ", i), Prompt: fmt.Sprintf("[[slow-%d]] wait", i), Mode: tools.AgentModeExplore, Background: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	waitFor(t, "every agent's request", func() bool { return fake.started.Load() == n })
+	testutil.WaitFor(t, "every agent's request", func() bool { return fake.started.Load() == n })
 	if running, _, _ := h.m.Counts(); running != n {
 		t.Fatalf("expected %d running agents, got %d", n, running)
 	}
@@ -447,17 +435,17 @@ func (s *scriptedLines) Read(p []byte) (int, error) {
 }
 
 func TestSubagentApprovalsAreAskedOnMainForEachAgent(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	fake := newRoutedAnthropic(t, map[string][]string{
 		"[[alpha]]": {
-			newSSE("a1").toolUse("ta1", "run_bash", `{"command":"echo one > one.txt"}`).stop("tool_use", ""),
-			newSSE("a2").toolUse("ta2", "run_bash", `{"command":"echo two > two.txt"}`).stop("tool_use", ""),
-			newSSE("a3").text("alpha done").stop("end_turn", ""),
+			testutil.NewSSE("a1").ToolUse("ta1", "run_bash", `{"command":"echo one > one.txt"}`).Stop("tool_use", ""),
+			testutil.NewSSE("a2").ToolUse("ta2", "run_bash", `{"command":"echo two > two.txt"}`).Stop("tool_use", ""),
+			testutil.NewSSE("a3").Text("alpha done").Stop("end_turn", ""),
 		},
 		"[[beta]]": {
-			newSSE("b1").toolUse("tb1", "run_bash", `{"command":"echo three > three.txt"}`).stop("tool_use", ""),
-			newSSE("b2").toolUse("tb2", "run_bash", `{"command":"echo four > four.txt"}`).stop("tool_use", ""),
-			newSSE("b3").text("beta done").stop("end_turn", ""),
+			testutil.NewSSE("b1").ToolUse("tb1", "run_bash", `{"command":"echo three > three.txt"}`).Stop("tool_use", ""),
+			testutil.NewSSE("b2").ToolUse("tb2", "run_bash", `{"command":"echo four > four.txt"}`).Stop("tool_use", ""),
+			testutil.NewSSE("b3").Text("beta done").Stop("end_turn", ""),
 		},
 	})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
@@ -520,11 +508,11 @@ func TestSubagentApprovalsAreAskedOnMainForEachAgent(t *testing.T) {
 }
 
 func TestSubagentApprovalWaitsForMainBetweenTurns(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{
 		"[[bg]]": {
-			newSSE("g1").toolUse("tg1", "run_bash", `{"command":"echo bg > bg.txt"}`).stop("tool_use", ""),
-			newSSE("g2").text("bg done").stop("end_turn", ""),
+			testutil.NewSSE("g1").ToolUse("tg1", "run_bash", `{"command":"echo bg > bg.txt"}`).Stop("tool_use", ""),
+			testutil.NewSSE("g2").Text("bg done").Stop("end_turn", ""),
 		},
 	})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
@@ -533,7 +521,7 @@ func TestSubagentApprovalWaitsForMainBetweenTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, _ := h.m.Get("a1")
-	waitFor(t, "the approval request", func() bool { return a.State() == subagent.WaitingApproval })
+	testutil.WaitFor(t, "the approval request", func() bool { return a.State() == subagent.WaitingApproval })
 	if running, waiting, _ := h.m.Counts(); running != 1 || waiting != 1 {
 		t.Fatalf("expected one agent waiting for approval, got %d/%d", running, waiting)
 	}
@@ -545,7 +533,7 @@ func TestSubagentApprovalWaitsForMainBetweenTurns(t *testing.T) {
 	}
 	// The wait tool serves it.
 	var waited string
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		var err error
 		waited, err = h.Wait(context.Background(), []string{"a1"}, true, 5*time.Second)
 		if err != nil {
@@ -561,20 +549,20 @@ func TestSubagentApprovalWaitsForMainBetweenTurns(t *testing.T) {
 }
 
 func TestSubagentsCannotSpawnAndExploreCannotWrite(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	fake := newRoutedAnthropic(t, map[string][]string{
 		"[[child]]": {
-			newSSE("c1").text("Trying.").
-				toolUse("tc1", tools.SpawnAgent, `{"description":"grandchild","prompt":"go deeper"}`).
-				toolUse("tc2", "write_file", `{"path":"x.txt","content":"hi"}`).
-				toolUse("tc3", "undo_last_change", `{}`).
-				stop("tool_use", ""),
-			newSSE("c2").text("child report: could not write").stop("end_turn", ""),
+			testutil.NewSSE("c1").Text("Trying.").
+				ToolUse("tc1", tools.SpawnAgent, `{"description":"grandchild","prompt":"go deeper"}`).
+				ToolUse("tc2", "write_file", `{"path":"x.txt","content":"hi"}`).
+				ToolUse("tc3", "undo_last_change", `{}`).
+				Stop("tool_use", ""),
+			testutil.NewSSE("c2").Text("child report: could not write").Stop("end_turn", ""),
 		},
 	})
 	_, h := agentTestConfig(t, fake, subagent.Config{}, false)
 	var report string
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		var err error
 		report, err = h.Spawn(context.Background(), tools.SpawnRequest{Description: "probe", Prompt: "[[child]] try things", Mode: tools.AgentModeExplore})
 		if err != nil {
@@ -589,7 +577,7 @@ func TestSubagentsCannotSpawnAndExploreCannotWrite(t *testing.T) {
 	if len(reqs) != 2 {
 		t.Fatalf("expected two requests, got %d", len(reqs))
 	}
-	if system := fmt.Sprint(reqs[0].body["system"]); !strings.Contains(system, "You are a goat subagent") || strings.Contains(system, "- spawn_agent:") {
+	if system := fmt.Sprint(reqs[0].Body["system"]); !strings.Contains(system, "You are a goat subagent") || strings.Contains(system, "- spawn_agent:") {
 		t.Error("expected the subagent system prompt, without the subagent tools")
 	}
 	results := toolResultsOf(t, reqs[1])
@@ -607,10 +595,10 @@ func TestSubagentsCannotSpawnAndExploreCannotWrite(t *testing.T) {
 }
 
 func TestBackgroundReportIsDeliveredOnce(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{
-		"[[one]]": {newSSE("o1").text("one report").stop("end_turn", "")},
-		"[[two]]": {newSSE("t1").text("two report").stop("end_turn", "")},
+		"[[one]]": {testutil.NewSSE("o1").Text("one report").Stop("end_turn", "")},
+		"[[two]]": {testutil.NewSSE("t1").Text("two report").Stop("end_turn", "")},
 	})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
 	for _, key := range []string{"one", "two"} {
@@ -618,7 +606,7 @@ func TestBackgroundReportIsDeliveredOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	waitFor(t, "both agents to finish", func() bool {
+	testutil.WaitFor(t, "both agents to finish", func() bool {
 		running, _, _ := h.m.Counts()
 		return running == 0
 	})
@@ -647,12 +635,12 @@ func TestBackgroundReportIsDeliveredOnce(t *testing.T) {
 	// Between turns, a finished agent's report goes with the next message; one an
 	// earlier conversation started is only shown.
 	fake.mu.Lock()
-	fake.scripts["[[three]]"] = []string{newSSE("r1").text("three report").stop("end_turn", "")}
+	fake.scripts["[[three]]"] = []string{testutil.NewSSE("r1").Text("three report").Stop("end_turn", "")}
 	fake.mu.Unlock()
 	if _, err := h.Spawn(context.Background(), tools.SpawnRequest{Description: "three", Prompt: "[[three]] go", Mode: tools.AgentModeExplore, Background: true}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "a3 to finish", func() bool { running, _, _ := h.m.Counts(); return running == 0 })
+	testutil.WaitFor(t, "a3 to finish", func() bool { running, _, _ := h.m.Counts(); return running == 0 })
 	activeConversationID = "c-other"
 	out = captureTerminal(t, func() { collectAgentNotices(cfg) })
 	if len(cfg.agentNotices) != 0 || !strings.Contains(out, "a3 three finished") {
@@ -661,7 +649,7 @@ func TestBackgroundReportIsDeliveredOnce(t *testing.T) {
 }
 
 func TestParentInterruptLeavesTheForegroundAgentIdle(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	fake := newRoutedAnthropic(t, map[string][]string{"[[stuck]]": {blockStream}})
 	_, h := agentTestConfig(t, fake, subagent.Config{}, false)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -672,7 +660,7 @@ func TestParentInterruptLeavesTheForegroundAgentIdle(t *testing.T) {
 		cancel()
 	}()
 	var err error
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		_, err = h.Spawn(ctx, tools.SpawnRequest{Description: "stuck", Prompt: "[[stuck]] hang", Mode: tools.AgentModeExplore})
 	})
 	if !errors.Is(err, context.Canceled) {
@@ -685,7 +673,7 @@ func TestParentInterruptLeavesTheForegroundAgentIdle(t *testing.T) {
 }
 
 func TestSpawnLimitSaysNotToRetry(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{"[[busy]]": {blockStream}})
 	_, h := agentTestConfig(t, fake, subagent.Config{MaxRunning: 1}, true)
 	if _, err := h.Spawn(context.Background(), tools.SpawnRequest{Description: "busy", Prompt: "[[busy]] a", Mode: tools.AgentModeExplore, Background: true}); err != nil {
@@ -698,11 +686,11 @@ func TestSpawnLimitSaysNotToRetry(t *testing.T) {
 }
 
 func TestBackgroundIsForcedForegroundWithoutATerminal(t *testing.T) {
-	withToolTestColor(t, true)
-	fake := newRoutedAnthropic(t, map[string][]string{"[[fg]]": {newSSE("f1").text("fg report").stop("end_turn", "")}})
+	testutil.WithColor(t, true)
+	fake := newRoutedAnthropic(t, map[string][]string{"[[fg]]": {testutil.NewSSE("f1").Text("fg report").Stop("end_turn", "")}})
 	_, h := agentTestConfig(t, fake, subagent.Config{}, false)
 	var report string
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		var err error
 		report, err = h.Spawn(context.Background(), tools.SpawnRequest{Description: "fg", Prompt: "[[fg]] go", Mode: tools.AgentModeExplore, Background: true})
 		if err != nil {
@@ -759,16 +747,16 @@ func TestOnlyTheTopLevelPromptOffersSubagents(t *testing.T) {
 }
 
 func TestFinishedAgentReportGoesWithTheNextMessage(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{
-		"[[early]]": {newSSE("e1").text("early report").stop("end_turn", "")},
-		"[[next]]":  {newSSE("n1").text("thanks").stop("end_turn", "")},
+		"[[early]]": {testutil.NewSSE("e1").Text("early report").Stop("end_turn", "")},
+		"[[next]]":  {testutil.NewSSE("n1").Text("thanks").Stop("end_turn", "")},
 	})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
 	if _, err := h.Spawn(context.Background(), tools.SpawnRequest{Description: "early", Prompt: "[[early]] go", Mode: tools.AgentModeExplore, Background: true}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "a1 to finish", func() bool { running, _, _ := h.m.Counts(); return running == 0 })
+	testutil.WaitFor(t, "a1 to finish", func() bool { running, _, _ := h.m.Counts(); return running == 0 })
 	out := captureTerminal(t, func() {
 		if err := runPrompt(context.Background(), cfg, "[[next]] what did it find?"); err != nil {
 			t.Fatal(err)
@@ -777,7 +765,7 @@ func TestFinishedAgentReportGoesWithTheNextMessage(t *testing.T) {
 	if !strings.Contains(out, "a1 early finished") {
 		t.Errorf("expected a line about a1:\n%s", out)
 	}
-	first := fmt.Sprint(messagesOf(t, fake.requests("[[next]]")[0]))
+	first := fmt.Sprint(testutil.MessagesOf(t, fake.requests("[[next]]")[0]))
 	if !strings.Contains(first, "[automated: subagent a1 finished — not from the user]") || !strings.Contains(first, "early report") {
 		t.Errorf("expected the report with the message:\n%s", first)
 	}

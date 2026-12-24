@@ -9,6 +9,7 @@ import (
 
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
 )
 
@@ -17,16 +18,16 @@ import (
 func spawnFinished(t *testing.T, fake *routedAnthropic, h *agentHost, key, report string) {
 	t.Helper()
 	fake.mu.Lock()
-	fake.scripts["[["+key+"]]"] = []string{newSSE(key).text(report).stop("end_turn", "")}
+	fake.scripts["[["+key+"]]"] = []string{testutil.NewSSE(key).Text(report).Stop("end_turn", "")}
 	fake.mu.Unlock()
 	if _, err := h.Spawn(context.Background(), tools.SpawnRequest{Description: key, Prompt: "[[" + key + "]] go", Mode: tools.AgentModeExplore, Background: true}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, key+" to finish", func() bool { running, _, _ := h.m.Counts(); return running == 0 && h.m.NoticeCount() > 0 })
+	testutil.WaitFor(t, key+" to finish", func() bool { running, _, _ := h.m.Counts(); return running == 0 && h.m.NoticeCount() > 0 })
 }
 
 func TestNoticesFollowMainThroughCompaction(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
 
@@ -71,14 +72,14 @@ func TestNoticesFollowMainThroughCompaction(t *testing.T) {
 }
 
 func TestAUserTurnIsNotReportedToMain(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	runner := &echoRunner{}
 	_, h := uiTestHost(t, runner.run)
 	previous := activeConversationID
 	activeConversationID = "c-main"
 	t.Cleanup(func() { activeConversationID = previous })
 	a := spawnTest(t, h, "helper", "task")
-	waitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle && h.m.NoticeCount() == 1 })
+	testutil.WaitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle && h.m.NoticeCount() == 1 })
 	var notices string
 	captureTerminal(t, func() { notices = h.turnNotices() })
 	if !strings.Contains(notices, "reply to task") {
@@ -89,7 +90,7 @@ func TestAUserTurnIsNotReportedToMain(t *testing.T) {
 	if note, err := h.sendFromUser(a, "just for me"); err != nil || note != "" {
 		t.Fatalf("got %q %v", note, err)
 	}
-	waitFor(t, "the user's turn", func() bool { return a.State() == subagent.Idle && h.m.NoticeCount() == 1 })
+	testutil.WaitFor(t, "the user's turn", func() bool { return a.State() == subagent.Idle && h.m.NoticeCount() == 1 })
 	out := captureTerminal(t, func() { notices = h.turnNotices() })
 	if notices != "" {
 		t.Fatalf("a turn the user started must not reach the model: %q", notices)
@@ -103,14 +104,14 @@ func TestAUserTurnIsNotReportedToMain(t *testing.T) {
 	if _, err := h.sendFromUser(a, "again"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the second turn", func() bool { return a.Report() == "reply to again" && a.State() == subagent.Idle })
+	testutil.WaitFor(t, "the second turn", func() bool { return a.Report() == "reply to again" && a.State() == subagent.Idle })
 	if n := h.m.NoticeCount(); n != 0 {
 		t.Fatalf("the attached agent's user turn is announced: %d", n)
 	}
 }
 
 func TestWaitAfterANoticeDoesNotRepeatTheReport(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{})
 	_, h := agentTestConfig(t, fake, subagent.Config{}, true)
 	spawnFinished(t, fake, h, "once", "the long report")
@@ -126,7 +127,7 @@ func TestWaitAfterANoticeDoesNotRepeatTheReport(t *testing.T) {
 }
 
 func TestVerifyWaitsForGeneralAgents(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	_, h := uiTestHost(t, blockingRunner(false))
 	ran := 0
 	verify := func(context.Context) (string, error) { ran++; return "", nil }
@@ -154,14 +155,14 @@ func TestVerifyWaitsForGeneralAgents(t *testing.T) {
 	// Once it is done, verify runs and nothing is pending.
 	h.m.Stop(general.ID)
 	h.m.Stop(explore.ID)
-	waitFor(t, "the stopped agents' goroutines to exit", func() bool { return h.m.Active() == 0 })
+	testutil.WaitFor(t, "the stopped agents' goroutines to exit", func() bool { return h.m.Active() == 0 })
 	if _, err := gate(context.Background()); err != nil || ran != 2 || pending {
 		t.Fatalf("ran %d pending %v %v", ran, pending, err)
 	}
 }
 
 func TestForegroundFollowGivesUpOnATurnThatIgnoresTheInterrupt(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	release := make(chan struct{})
 	cfg := &config{approver: &bashApprover{}}
 	h := &agentHost{cfg: cfg, pending: map[string]childSettings{}, lineage: map[string]bool{}}
@@ -202,7 +203,7 @@ func TestForegroundFollowGivesUpOnATurnThatIgnoresTheInterrupt(t *testing.T) {
 // A report collected between turns but dropped by /clear never reached a model, so a
 // later wait gives it instead of saying it was delivered above.
 func TestClearedReportIsGivenByWait(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	fake := newRoutedAnthropic(t, map[string][]string{})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
 	spawnFinished(t, fake, h, "idle", "idle report")
@@ -227,7 +228,7 @@ func TestClearedReportIsGivenByWait(t *testing.T) {
 // A general agent whose message waits for a free slot will still change the workspace,
 // and so will one stopped but still winding down: verify waits for both.
 func TestVerifyWaitsForAQueuedGeneralAgent(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	release := make(chan struct{})
 	cfg := &config{approver: &bashApprover{}}
 	h := &agentHost{cfg: cfg, pending: map[string]childSettings{}, lineage: map[string]bool{}}
@@ -251,7 +252,7 @@ func TestVerifyWaitsForAQueuedGeneralAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the general agent's first turn to end", func() bool { return h.m.Active() == 0 })
+	testutil.WaitFor(t, "the general agent's first turn to end", func() bool { return h.m.Active() == 0 })
 	explore, err := h.m.Spawn(subagent.SpawnOptions{Label: "look", Mode: tools.AgentModeExplore, Background: true, Prompt: "hold"})
 	if err != nil {
 		t.Fatal(err)
@@ -271,14 +272,14 @@ func TestVerifyWaitsForAQueuedGeneralAgent(t *testing.T) {
 	// The slot frees, the general agent starts and is stopped, but its turn has not
 	// returned yet.
 	h.m.Stop(explore.ID)
-	waitFor(t, "the general agent to start", func() bool { return general.State() == subagent.Running })
+	testutil.WaitFor(t, "the general agent to start", func() bool { return general.State() == subagent.Running })
 	h.m.Stop(general.ID)
 	pending = false
 	if _, err := gate(context.Background()); err != nil || ran != 0 || !pending {
 		t.Fatalf("verify ran while a stopped general agent was winding down: ran %d pending %v %v", ran, pending, err)
 	}
 	close(release)
-	waitFor(t, "every goroutine to exit", func() bool { return h.m.Active() == 0 })
+	testutil.WaitFor(t, "every goroutine to exit", func() bool { return h.m.Active() == 0 })
 	if _, err := gate(context.Background()); err != nil || ran != 1 || pending {
 		t.Fatalf("ran %d pending %v %v", ran, pending, err)
 	}
@@ -287,8 +288,8 @@ func TestVerifyWaitsForAQueuedGeneralAgent(t *testing.T) {
 // A subagent's error reaches the parent model, so a credential in a base URL must not
 // come with it: not in the report, the background notice, or agent_status.
 func TestSubagentErrorsHideEndpointPaths(t *testing.T) {
-	withColor(t, true) // background agents need an interactive color terminal
-	fake := &fakeProvider{name: provider.Anthropic, sendErrs: []error{
+	testutil.WithColor(t, true) // background agents need an interactive color terminal
+	fake := &testutil.FakeProvider{ProviderName: provider.Anthropic, SendErrs: []error{
 		errors.New(`Post "https://proxy.example/t/SECRET-TOKEN/v1/messages": 502 Bad Gateway`),
 		errors.New(`Post "https://proxy.example/t/SECRET-TOKEN/v1/messages": 502 Bad Gateway`),
 	}}
@@ -308,7 +309,7 @@ func TestSubagentErrorsHideEndpointPaths(t *testing.T) {
 	if out, err := h.Spawn(context.Background(), tools.SpawnRequest{Description: "fails behind", Prompt: "go", Mode: tools.AgentModeExplore, Background: true}); err != nil || !strings.Contains(out, "in the background") {
 		t.Fatalf("got %q %v", out, err)
 	}
-	waitFor(t, "a1 to fail", func() bool { return h.m.Active() == 0 })
+	testutil.WaitFor(t, "a1 to fail", func() bool { return h.m.Active() == 0 })
 	notices := strings.Join(h.takeNotices(func(string) {}), "\n")
 	status, err := h.Status("a1")
 	if err != nil {

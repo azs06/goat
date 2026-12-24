@@ -10,6 +10,7 @@ import (
 
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
 )
 
@@ -22,7 +23,7 @@ import (
 func finishKid(t *testing.T, a *subagent.Agent, hold chan struct{}, report string) {
 	t.Helper()
 	close(hold)
-	waitFor(t, "the kid's report", func() bool { return a.State() == subagent.Idle && a.Report() == report })
+	testutil.WaitFor(t, "the kid's report", func() bool { return a.State() == subagent.Idle && a.Report() == report })
 }
 
 // spawnResult is main's tool result for its call callID, from its request n.
@@ -37,7 +38,7 @@ func spawnResult(t *testing.T, fake *routedAnthropic, n int) string {
 
 func TestMidTurnDismissKeepsTheFollowedAgentsReport(t *testing.T) {
 	cfg, h, fake, holds := midTurnSetup(t, kidScripts(
-		newSSE("k1").text("kid secret report").stop("end_turn", ""),
+		testutil.NewSSE("k1").Text("kid secret report").Stop("end_turn", ""),
 	), "[[kid]]")
 
 	var err error
@@ -70,14 +71,14 @@ func TestMidTurnDismissKeepsTheFollowedAgentsReport(t *testing.T) {
 func TestMidTurnDismissFinishedKeepsAGroupMembersReport(t *testing.T) {
 	cfg, h, fake, holds := midTurnSetup(t, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").
-				toolUse("tm1", tools.SpawnAgent, `{"description":"one","prompt":"[[c1]] look"}`).
-				toolUse("tm2", tools.SpawnAgent, `{"description":"two","prompt":"[[c2]] look"}`).
-				stop("tool_use", ""),
-			newSSE("m2").text("Main done.").stop("end_turn", ""),
+			testutil.NewSSE("m1").
+				ToolUse("tm1", tools.SpawnAgent, `{"description":"one","prompt":"[[c1]] look"}`).
+				ToolUse("tm2", tools.SpawnAgent, `{"description":"two","prompt":"[[c2]] look"}`).
+				Stop("tool_use", ""),
+			testutil.NewSSE("m2").Text("Main done.").Stop("end_turn", ""),
 		},
-		"[[c1]]": {newSSE("c1").text("report one").stop("end_turn", "")},
-		"[[c2]]": {newSSE("c2").text("report two").stop("end_turn", "")},
+		"[[c1]]": {testutil.NewSSE("c1").Text("report one").Stop("end_turn", "")},
+		"[[c2]]": {testutil.NewSSE("c2").Text("report two").Stop("end_turn", "")},
 	}, "[[c1]]", "[[c2]]")
 
 	var err error
@@ -87,7 +88,7 @@ func TestMidTurnDismissFinishedKeepsAGroupMembersReport(t *testing.T) {
 		startKeyCapture(context.Background(), input)
 		t.Cleanup(stopKeyCapture)
 		result := runPromptAsync(context.Background(), cfg, "[[main]] ask both")
-		waitFor(t, "both requests", func() bool {
+		testutil.WaitFor(t, "both requests", func() bool {
 			return len(fake.requests("[[c1]]")) == 1 && len(fake.requests("[[c2]]")) == 1
 		})
 		a2 := agentByID(t, h, "a2")
@@ -96,11 +97,11 @@ func TestMidTurnDismissFinishedKeepsAGroupMembersReport(t *testing.T) {
 		turnQueue.items = append(turnQueue.items, "/agents a1")
 		turnQueue.mu.Unlock()
 		nudgeLineQueued()
-		waitFor(t, "the attach view", func() bool { return h.m.Attached() == "a1" })
+		testutil.WaitFor(t, "the attach view", func() bool { return h.m.Attached() == "a1" })
 		close(holds["[[c2]]"])
-		waitFor(t, "a2's report", func() bool { return a2.State() == subagent.Idle && a2.Report() == "report two" })
+		testutil.WaitFor(t, "a2's report", func() bool { return a2.State() == subagent.Idle && a2.Report() == "report two" })
 		io.WriteString(keys, "/agents dismiss finished\r/back\r")
-		waitFor(t, "the attach view to close", func() bool { return h.m.Attached() == "" })
+		testutil.WaitFor(t, "the attach view to close", func() bool { return h.m.Attached() == "" })
 		close(holds["[[c1]]"])
 		err = <-result
 		stopKeyCapture()
@@ -127,8 +128,8 @@ func TestMidTurnDismissFinishedKeepsAGroupMembersReport(t *testing.T) {
 // main still gets the report of the turn it followed.
 func TestMidTurnMessageToAFinishedFollowedAgentKeepsMainsReport(t *testing.T) {
 	cfg, h, fake, holds := midTurnSetup(t, kidScripts(
-		newSSE("k1").text("kid report").stop("end_turn", ""),
-		newSSE("k2").text("chit chat answer").stop("end_turn", ""),
+		testutil.NewSSE("k1").Text("kid report").Stop("end_turn", ""),
+		testutil.NewSSE("k2").Text("chit chat answer").Stop("end_turn", ""),
 	), "[[kid]]")
 
 	var err error
@@ -139,7 +140,7 @@ func TestMidTurnMessageToAFinishedFollowedAgentKeepsMainsReport(t *testing.T) {
 		result, keys, a = attachMidTurn(t, context.Background(), cfg, h, fake)
 		finishKid(t, a, holds["[[kid]]"], "kid report")
 		io.WriteString(keys, "what did you mean?\r")
-		waitFor(t, "the user's turn", func() bool { return a.State() == subagent.Idle && a.Report() == "chit chat answer" })
+		testutil.WaitFor(t, "the user's turn", func() bool { return a.State() == subagent.Idle && a.Report() == "chit chat answer" })
 		if n := len(fake.requests("[[main]]")); n != 1 {
 			t.Errorf("main's turn should wait while the user is attached: %d requests", n)
 		}
@@ -158,7 +159,7 @@ func TestMidTurnMessageToAFinishedFollowedAgentKeepsMainsReport(t *testing.T) {
 	if !strings.Contains(results, "kid report") || strings.Contains(results, "chit chat answer") {
 		t.Errorf("main should get the spawn's report, not the user's chat: %s", results)
 	}
-	if kid := fake.requests("[[kid]]"); len(kid) != 2 || !strings.Contains(kid[1].raw, "what did you mean?") {
+	if kid := fake.requests("[[kid]]"); len(kid) != 2 || !strings.Contains(kid[1].Raw, "what did you mean?") {
 		t.Errorf("the message should reach the kid")
 	}
 	if n := h.m.NoticeCount(); n != 0 {
@@ -168,7 +169,7 @@ func TestMidTurnMessageToAFinishedFollowedAgentKeepsMainsReport(t *testing.T) {
 
 func TestMidTurnStopOfAFinishedFollowedAgentKeepsItsReport(t *testing.T) {
 	cfg, h, fake, holds := midTurnSetup(t, kidScripts(
-		newSSE("k1").text("kid report").stop("end_turn", ""),
+		testutil.NewSSE("k1").Text("kid report").Stop("end_turn", ""),
 	), "[[kid]]")
 
 	var err error
@@ -176,7 +177,7 @@ func TestMidTurnStopOfAFinishedFollowedAgentKeepsItsReport(t *testing.T) {
 		result, keys, a := attachMidTurn(t, context.Background(), cfg, h, fake)
 		finishKid(t, a, holds["[[kid]]"], "kid report")
 		io.WriteString(keys, "/agents stop a1\r")
-		waitFor(t, "the stop", func() bool { return a.State() == subagent.Stopped })
+		testutil.WaitFor(t, "the stop", func() bool { return a.State() == subagent.Stopped })
 		io.WriteString(keys, "/back\r")
 		err = <-result
 		stopKeyCapture()
@@ -194,16 +195,16 @@ func TestMidTurnStopOfAFinishedFollowedAgentKeepsItsReport(t *testing.T) {
 func TestGroupMemberWaitsForSlotsTheUsersTurnsHold(t *testing.T) {
 	cfg, h, fake, holds := midTurnSetupWith(t, subagent.Config{MaxRunning: 2}, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").
-				toolUse("tm1", tools.SpawnAgent, `{"description":"one","prompt":"[[c1]] look"}`).
-				toolUse("tm2", tools.SpawnAgent, `{"description":"two","prompt":"[[c2]] look"}`).
-				toolUse("tm3", tools.SpawnAgent, `{"description":"three","prompt":"[[c3]] look"}`).
-				stop("tool_use", ""),
-			newSSE("m2").text("Main done.").stop("end_turn", ""),
+			testutil.NewSSE("m1").
+				ToolUse("tm1", tools.SpawnAgent, `{"description":"one","prompt":"[[c1]] look"}`).
+				ToolUse("tm2", tools.SpawnAgent, `{"description":"two","prompt":"[[c2]] look"}`).
+				ToolUse("tm3", tools.SpawnAgent, `{"description":"three","prompt":"[[c3]] look"}`).
+				Stop("tool_use", ""),
+			testutil.NewSSE("m2").Text("Main done.").Stop("end_turn", ""),
 		},
-		"[[c1]]": {newSSE("c1").text("report one").stop("end_turn", ""), blockStream},
-		"[[c2]]": {newSSE("c2").text("report two").stop("end_turn", ""), blockStream},
-		"[[c3]]": {newSSE("c3").text("report three").stop("end_turn", "")},
+		"[[c1]]": {testutil.NewSSE("c1").Text("report one").Stop("end_turn", ""), blockStream},
+		"[[c2]]": {testutil.NewSSE("c2").Text("report two").Stop("end_turn", ""), blockStream},
+		"[[c3]]": {testutil.NewSSE("c3").Text("report three").Stop("end_turn", "")},
 	}, "[[c1]]", "[[c2]]")
 	if got := h.m.Config().MaxRunning; got != 2 {
 		t.Fatalf("running limit %d", got)
@@ -216,25 +217,25 @@ func TestGroupMemberWaitsForSlotsTheUsersTurnsHold(t *testing.T) {
 		startKeyCapture(context.Background(), input)
 		t.Cleanup(stopKeyCapture)
 		result := runPromptAsync(context.Background(), cfg, "[[main]] ask three")
-		waitFor(t, "two requests", func() bool {
+		testutil.WaitFor(t, "two requests", func() bool {
 			return len(fake.requests("[[c1]]")) == 1 && len(fake.requests("[[c2]]")) == 1
 		})
 		turnQueue.mu.Lock()
 		turnQueue.items = append(turnQueue.items, "/agents a1")
 		turnQueue.mu.Unlock()
 		nudgeLineQueued()
-		waitFor(t, "the attach view", func() bool { return h.m.Attached() == "a1" })
+		testutil.WaitFor(t, "the attach view", func() bool { return h.m.Attached() == "a1" })
 		a1, a2 := agentByID(t, h, "a1"), agentByID(t, h, "a2")
 		finishKid(t, a1, holds["[[c1]]"], "report one")
 		finishKid(t, a2, holds["[[c2]]"], "report two")
 		io.WriteString(keys, "hi one\r")
-		waitFor(t, "a1's chat", func() bool { return fake.started.Load() == 1 })
+		testutil.WaitFor(t, "a1's chat", func() bool { return fake.started.Load() == 1 })
 		io.WriteString(keys, "/agents a2\r")
-		waitFor(t, "the switch", func() bool { return h.m.Attached() == "a2" })
+		testutil.WaitFor(t, "the switch", func() bool { return h.m.Attached() == "a2" })
 		io.WriteString(keys, "hi two\r")
-		waitFor(t, "both chats", func() bool { return fake.started.Load() == 2 })
+		testutil.WaitFor(t, "both chats", func() bool { return fake.started.Load() == 2 })
 		io.WriteString(keys, "/back\r")
-		waitFor(t, "the attach view to close", func() bool { return h.m.Attached() == "" })
+		testutil.WaitFor(t, "the attach view to close", func() bool { return h.m.Attached() == "" })
 		// Main waits for a slot; it does not end its turn with the limit error.
 		time.Sleep(300 * time.Millisecond)
 		if n := len(fake.requests("[[main]]")); n != 1 {

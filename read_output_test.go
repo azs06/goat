@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
 	"github.com/openai/openai-go/v3/responses"
 )
@@ -18,13 +19,13 @@ func TestModelReadsTheRestOfAShortenedOutput(t *testing.T) {
 
 	bashArgs, _ := json.Marshal(map[string]string{"command": "i=1; while [ $i -le 260 ]; do printf 'line-%03d\\n' \"$i\"; i=$((i+1)); done"})
 	call := func(id, name, args string) responses.ResponseOutputItemUnion {
-		return mustResponseOutputItemUnion(t, fmt.Sprintf(`{"type":"function_call","name":%q,"call_id":%q,"arguments":%q}`, name, id, args))
+		return testutil.OutputItem(t, fmt.Sprintf(`{"type":"function_call","name":%q,"call_id":%q,"arguments":%q}`, name, id, args))
 	}
 	replies := []*responses.Response{
 		{ID: "resp-1", Output: []responses.ResponseOutputItemUnion{call("call-1", "run_bash", string(bashArgs))}},
 		{ID: "resp-2", Output: []responses.ResponseOutputItemUnion{call("call-2", "read_output", `{"output":1,"offset":129,"limit":3}`)}},
 		{ID: "resp-3", Output: []responses.ResponseOutputItemUnion{
-			mustResponseOutputItemUnion(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]}`),
+			testutil.OutputItem(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]}`),
 		}},
 	}
 	var sent []string
@@ -118,7 +119,7 @@ func TestReadOutputWorksAfterMidTurnCompaction(t *testing.T) {
 
 	bashArgs, _ := json.Marshal(map[string]string{"command": "i=1; while [ $i -le 260 ]; do printf 'line-%03d\\n' \"$i\"; i=$((i+1)); done"})
 	call := func(id, name, args string) responses.ResponseOutputItemUnion {
-		return mustResponseOutputItemUnion(t, fmt.Sprintf(`{"type":"function_call","name":%q,"call_id":%q,"arguments":%q}`, name, id, args))
+		return testutil.OutputItem(t, fmt.Sprintf(`{"type":"function_call","name":%q,"call_id":%q,"arguments":%q}`, name, id, args))
 	}
 	var sent []string
 	var note string
@@ -139,7 +140,7 @@ func TestReadOutputWorksAfterMidTurnCompaction(t *testing.T) {
 			return &responses.Response{ID: "resp-2", Output: []responses.ResponseOutputItemUnion{call("call-2", "read_output", args)}}, false, nil
 		default:
 			return &responses.Response{ID: "resp-3", Output: []responses.ResponseOutputItemUnion{
-				mustResponseOutputItemUnion(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]}`),
+				testutil.OutputItem(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]}`),
 			}}, false, nil
 		}
 	}

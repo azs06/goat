@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -103,21 +104,9 @@ func TestProcessWarnsWhenAnEntrySendsItsKeyUnencrypted(t *testing.T) {
 	}
 }
 
-// entryTest registers entries in this process for one test.
-func entryTest(t *testing.T, json string) {
-	t.Helper()
-	list, err := provider.ParseEntries([]byte(json))
-	if err != nil {
-		t.Fatal(err)
-	}
-	provider.ResetEntries()
-	provider.RegisterEntries(list)
-	t.Cleanup(provider.ResetEntries)
-}
-
 func TestAnEntrysKeyCommandFillsItsKey(t *testing.T) {
 	keyCommandsTest(t)
-	entryTest(t, `{"router": {"api": "openai", "base_url": "https://router.example/v1", "key_command": "printf 'rk-from-command\\n'"}}`)
+	testutil.RegisterEntries(t, `{"router": {"api": "openai", "base_url": "https://router.example/v1", "key_command": "printf 'rk-from-command\\n'"}}`)
 	t.Setenv("GOAT_PROVIDER_ROUTER_KEY", "")
 	if warnings := runKeyCommands(); len(warnings) != 0 {
 		t.Fatal(warnings)
@@ -132,7 +121,7 @@ func TestAnEntrysKeyCommandFillsItsKey(t *testing.T) {
 
 func TestAnEntrysFailingKeyCommandIsNamed(t *testing.T) {
 	keyCommandsTest(t)
-	entryTest(t, `{"router": {"api": "openai", "base_url": "https://router.example/v1", "key_command": "echo sk-SECRET >&2; exit 3"}}`)
+	testutil.RegisterEntries(t, `{"router": {"api": "openai", "base_url": "https://router.example/v1", "key_command": "echo sk-SECRET >&2; exit 3"}}`)
 	t.Setenv("GOAT_PROVIDER_ROUTER_KEY", "")
 	warnings := runKeyCommands()
 	if len(warnings) != 1 || !strings.HasPrefix(warnings[0], "router's key_command failed") || strings.Contains(warnings[0], "SECRET") {
@@ -141,7 +130,7 @@ func TestAnEntrysFailingKeyCommandIsNamed(t *testing.T) {
 }
 
 func TestEntryKeysAreHiddenFromCommands(t *testing.T) {
-	entryTest(t, `{"proxy": {"api": "anthropic", "base_url": "https://p.example", "key_env": "WORK_LLM"},
+	testutil.RegisterEntries(t, `{"proxy": {"api": "anthropic", "base_url": "https://p.example", "key_env": "WORK_LLM"},
 		"router": {"api": "openai", "base_url": "https://router.example/v1", "key_command": "x"}}`)
 	env := workspace.CommandEnvironment([]string{"WORK_LLM=secret", "WORK_LLM_COMMAND=op read x", "GOAT_PROVIDER_ROUTER_KEY=secret", "PATH=/bin"})
 	if !slices.Equal(env, []string{"PATH=/bin"}) {
@@ -150,7 +139,7 @@ func TestEntryKeysAreHiddenFromCommands(t *testing.T) {
 }
 
 func TestAnEntrySharingABuiltInKeyKeepsTheShellsChoice(t *testing.T) {
-	entryTest(t, `{"corp": {"api": "anthropic", "base_url": "https://corp.example", "key_env": "ANTHROPIC_API_KEY"}}`)
+	testutil.RegisterEntries(t, `{"corp": {"api": "anthropic", "base_url": "https://corp.example", "key_env": "ANTHROPIC_API_KEY"}}`)
 	for range 20 {
 		_, global := envFilesTest(t, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 		t.Setenv("ANTHROPIC_AUTH_TOKEN", "shell-token")
@@ -168,21 +157,21 @@ func TestNoProviderMessageNamesAnEntrysMissingKey(t *testing.T) {
 	for _, name := range []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY"} {
 		t.Setenv(name, "")
 	}
-	entryTest(t, `{"openrouter": {"api": "openai", "base_url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY"}}`)
+	testutil.RegisterEntries(t, `{"openrouter": {"api": "openai", "base_url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY"}}`)
 	if got := noAPIKeyMessage(); !strings.Contains(got, "openrouter models need OPENROUTER_API_KEY") {
 		t.Fatalf("got %q", got)
 	}
 }
 
 func TestEntryKeysAreHiddenWhateverTheirCase(t *testing.T) {
-	entryTest(t, `{"proxy": {"api": "anthropic", "base_url": "https://p.example", "key_env": "WORK_LLM"}}`)
+	testutil.RegisterEntries(t, `{"proxy": {"api": "anthropic", "base_url": "https://p.example", "key_env": "WORK_LLM"}}`)
 	if env := workspace.CommandEnvironment([]string{"work_llm=secret", "PATH=/bin"}); !slices.Equal(env, []string{"PATH=/bin"}) {
 		t.Fatalf("got %q", env)
 	}
 }
 
 func TestModelCompletionsKeepAnEntrysPrefixWhereNeeded(t *testing.T) {
-	entryTest(t, `{"ollama": {"api": "openai", "base_url": "http://localhost:11434/v1", "models": ["gpt-oss:20b", "qwen3-coder"]},
+	testutil.RegisterEntries(t, `{"ollama": {"api": "openai", "base_url": "http://localhost:11434/v1", "models": ["gpt-oss:20b", "qwen3-coder"]},
 		"lmstudio": {"api": "openai", "base_url": "http://localhost:1234/v1", "models": ["qwen3-coder", "phi-5"]}}`)
 	var got []string
 	for _, item := range commandArgumentCompletions(&config{})("model", "") {

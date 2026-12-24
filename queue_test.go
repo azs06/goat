@@ -8,6 +8,7 @@ import (
 
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 func resetTurnQueue(t *testing.T) {
@@ -128,7 +129,7 @@ func TestKeyCaptureCarriesTheUnsentLine(t *testing.T) {
 
 func TestQueuedInputLines(t *testing.T) {
 	resetTurnQueue(t)
-	withColor(t, true)
+	testutil.WithColor(t, true)
 
 	if lines, _ := queuedInputLines(80); lines != nil {
 		t.Fatalf("expected nothing while keys are not captured, got %q", lines)
@@ -160,9 +161,9 @@ func TestQueuedTextSteersTheNextToolRound(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").toolUse("toolu_1", "read_dir", `{"path":"."}`).stop("tool_use", ""),
-		newSSE("msg_2").text("Done.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").ToolUse("toolu_1", "read_dir", `{"path":"."}`).Stop("tool_use", ""),
+		testutil.NewSSE("msg_2").Text("Done.").Stop("end_turn", ""),
 	)
 	steering := []string{"also check the tests"}
 	takeSteering := func() string {
@@ -174,12 +175,12 @@ func TestQueuedTextSteersTheNextToolRound(t *testing.T) {
 		return text
 	}
 
-	if _, err := sendPromptStream(context.Background(), fake.provider(true), "list files", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortMedium, takeSteering: takeSteering}); err != nil {
+	if _, err := sendPromptStream(context.Background(), fake.Provider(true), "list files", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortMedium, takeSteering: takeSteering}); err != nil {
 		t.Fatalf("sendPromptStream: %v", err)
 	}
 
-	second := messagesOf(t, fake.request(1))
-	if got := strings.Join(contentTypes(second[2]), ","); got != "tool_result,text" {
+	second := testutil.MessagesOf(t, fake.Request(1))
+	if got := strings.Join(testutil.ContentTypes(second[2]), ","); got != "tool_result,text" {
 		t.Fatalf("expected the tool result followed by the queued text, got %s", got)
 	}
 	if text := second[2].(map[string]any)["content"].([]any)[1].(map[string]any)["text"]; text != "also check the tests" {
@@ -209,7 +210,7 @@ func TestQueuedPasteStaysOneMessage(t *testing.T) {
 
 func TestTurnFrameLinesFrameTheInputLikeThePrompt(t *testing.T) {
 	resetTurnQueue(t)
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	if lines, _, _ := turnFrameLines(80, 20); lines != nil {
 		t.Fatalf("expected nothing while keys are not captured, got %q", lines)
 	}
@@ -250,7 +251,7 @@ func TestTurnFrameLinesFrameTheInputLikeThePrompt(t *testing.T) {
 
 func TestTurnFrameLinesFitTheScreenWithALongQueue(t *testing.T) {
 	resetTurnQueue(t)
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	turnQueue.capturing = true
 	setTurnFooter([]string{"FOOTER"})
 	for i := range 30 {

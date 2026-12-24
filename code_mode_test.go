@@ -11,13 +11,14 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
 )
 
 // lastToolResult is the content of the last tool_result block a request sent.
-func lastToolResult(t *testing.T, req recordedRequest) map[string]any {
+func lastToolResult(t *testing.T, req testutil.Request) map[string]any {
 	t.Helper()
-	messages := messagesOf(t, req)
+	messages := testutil.MessagesOf(t, req)
 	blocks := messages[len(messages)-1].(map[string]any)["content"].([]any)
 	return blocks[0].(map[string]any)
 }
@@ -36,38 +37,29 @@ func toolResultText(block map[string]any) string {
 	return fmt.Sprint(block["content"])
 }
 
-func toolNames(t *testing.T, req recordedRequest) []string {
-	t.Helper()
-	var names []string
-	for _, tool := range req.body["tools"].([]any) {
-		names = append(names, tool.(map[string]any)["name"].(string))
-	}
-	return names
-}
-
 func TestCodeModeOffersRunCodeOnlyWhenOn(t *testing.T) {
 	chdirForTest(t, t.TempDir())
-	fake := newFakeAnthropic(t, newSSE("msg_1").text("ok").stop("end_turn", ""), newSSE("msg_2").text("ok").stop("end_turn", ""))
+	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("ok").Stop("end_turn", ""), testutil.NewSSE("msg_2").Text("ok").Stop("end_turn", ""))
 	for _, codeMode := range []bool{false, true} {
-		if _, err := sendPromptStream(context.Background(), fake.provider(true), "count TODOs", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow, codeMode: codeMode}); err != nil {
+		if _, err := sendPromptStream(context.Background(), fake.Provider(true), "count TODOs", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow, codeMode: codeMode}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	off, on := fake.request(0), fake.request(1)
+	off, on := fake.Request(0), fake.Request(1)
 
 	// Off, goat sends exactly what it sent before code mode existed.
-	if slices.Contains(toolNames(t, off), tools.RunCode) || strings.Contains(fmt.Sprint(off.body["system"]), "run_code") {
+	if slices.Contains(testutil.ToolNames(t, off), tools.RunCode) || strings.Contains(fmt.Sprint(off.Body["system"]), "run_code") {
 		t.Error("with code mode off, the model must not be offered run_code")
 	}
-	if len(toolNames(t, off)) != len(tools.Specs)+len(tools.AgentSpecs) || !strings.Contains(fmt.Sprint(off.body["system"]), systemPrompt) {
+	if len(testutil.ToolNames(t, off)) != len(tools.Specs)+len(tools.AgentSpecs) || !strings.Contains(fmt.Sprint(off.Body["system"]), systemPrompt) {
 		t.Error("with code mode off, the request should carry systemPrompt, tools.Specs and the subagent tools")
 	}
 
-	names := toolNames(t, on)
+	names := testutil.ToolNames(t, on)
 	if len(names) != len(tools.Specs)+1+len(tools.AgentSpecs) || names[len(tools.Specs)] != tools.RunCode {
 		t.Errorf("with code mode on, run_code should follow the other tools, got %v", names)
 	}
-	system := fmt.Sprint(on.body["system"])
+	system := fmt.Sprint(on.Body["system"])
 	if !strings.Contains(system, "declare const goat: {") || !strings.Contains(system, fmt.Sprintf("about %d characters and %d lines", maxToolOutputCharsForModel, maxToolOutputLinesForModel)) {
 		t.Error("the code mode prompt should describe the goat API and the result budget")
 	}
@@ -77,8 +69,8 @@ func TestCodeModeOffersRunCodeOnlyWhenOn(t *testing.T) {
 		}
 	}
 	// The prompt itself gets only the model note either way.
-	for _, req := range []recordedRequest{off, on} {
-		if text := messagesOf(t, req)[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string); text != modelNote("claude-opus-5-5", "anthropic")+"count TODOs" {
+	for _, req := range []testutil.Request{off, on} {
+		if text := testutil.MessagesOf(t, req)[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string); text != modelNote("claude-opus-5-5", "anthropic")+"count TODOs" {
 			t.Errorf("got prompt %q", text)
 		}
 	}
@@ -91,7 +83,7 @@ func TestRunCodeRoundTrip(t *testing.T) {
 	chdirForTest(t, t.TempDir())
 	os.WriteFile("a.txt", []byte("one\ntwo\n"), 0o644)
 	os.WriteFile("b.txt", []byte("three\n"), 0o644)
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 
 	script := `async () => {
   const found = await goat.find_files({ path: ".", pattern: "*.txt" });
@@ -103,9 +95,9 @@ func TestRunCodeRoundTrip(t *testing.T) {
   return { lines };
 }`
 	input, _ := json.Marshal(map[string]string{"code": script})
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").toolUse("toolu_1", "run_code", string(input)).stop("tool_use", ""),
-		newSSE("msg_2").text("3 lines.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").ToolUse("toolu_1", "run_code", string(input)).Stop("tool_use", ""),
+		testutil.NewSSE("msg_2").Text("3 lines.").Stop("end_turn", ""),
 	)
 
 	var activity strings.Builder
@@ -113,11 +105,11 @@ func TestRunCodeRoundTrip(t *testing.T) {
 	activityOut = &activity
 	t.Cleanup(func() { activityOut = previous })
 
-	if _, err := sendPromptStream(context.Background(), fake.provider(true), "count lines", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow, codeMode: true}); err != nil {
+	if _, err := sendPromptStream(context.Background(), fake.Provider(true), "count lines", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow, codeMode: true}); err != nil {
 		t.Fatal(err)
 	}
 
-	result := lastToolResult(t, fake.request(1))
+	result := lastToolResult(t, fake.Request(1))
 	text := toolResultText(result)
 	if result["is_error"] == true || !strings.HasPrefix(text, "run_code ran 3 goat calls.\nResult:\n{\n  \"lines\": 3\n}") || !strings.HasSuffix(text, "Console output:\nfiles read") {
 		t.Fatalf("tool result %v: %q", result["is_error"], text)
@@ -153,26 +145,26 @@ func TestRunCodeRoundTrip(t *testing.T) {
 
 func TestRunCodeIsRefusedWhenCodeModeIsOff(t *testing.T) {
 	chdirForTest(t, t.TempDir())
-	withToolTestColor(t, false)
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").toolUse("toolu_1", "run_code", `{"code":"async () => 1"}`).stop("tool_use", ""),
-		newSSE("msg_2").text("ok").stop("end_turn", ""),
+	testutil.WithColor(t, false)
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").ToolUse("toolu_1", "run_code", `{"code":"async () => 1"}`).Stop("tool_use", ""),
+		testutil.NewSSE("msg_2").Text("ok").Stop("end_turn", ""),
 	)
 	previous := activityOut
 	activityOut = io.Discard
 	t.Cleanup(func() { activityOut = previous })
 
-	if _, err := sendPromptStream(context.Background(), fake.provider(true), "go", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow}); err != nil {
+	if _, err := sendPromptStream(context.Background(), fake.Provider(true), "go", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow}); err != nil {
 		t.Fatal(err)
 	}
-	result := lastToolResult(t, fake.request(1))
+	result := lastToolResult(t, fake.Request(1))
 	if result["is_error"] != true || !strings.Contains(toolResultText(result), "code mode is off") {
 		t.Fatalf("got %v", result)
 	}
 }
 
 func TestNestedRendererCapsTheCallsShown(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	var out strings.Builder
 	previous := activityOut
 	activityOut = &out
@@ -194,13 +186,13 @@ func TestNestedRendererCapsTheCallsShown(t *testing.T) {
 }
 
 func TestCommandCodeMode(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	cfg := &config{}
 	for _, step := range []struct {
 		args []string
 		want bool
 	}{{nil, true}, {nil, false}, {[]string{"on"}, true}, {[]string{"on"}, true}, {[]string{"off"}, false}} {
-		captureStdout(t, func() {
+		testutil.CaptureStdout(t, func() {
 			if err := commandCodeMode(context.Background(), cfg, step.args); err != nil {
 				t.Fatal(err)
 			}
@@ -240,7 +232,7 @@ func TestCodeModeFlagAndEnv(t *testing.T) {
 }
 
 func TestToolListShowsRunCode(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	if list := renderToolList(); !strings.Contains(list, "Code mode") || !strings.Contains(list, "run_code (code)") {
 		t.Errorf("/tools should list run_code under Code mode:\n%s", list)
 	}

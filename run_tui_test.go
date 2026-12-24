@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
 )
 
@@ -51,7 +52,7 @@ func TestRunTUIChecksGoatsOwnScreen(t *testing.T) {
 		t.Errorf("the approval should show the keys, got %q", approved)
 	}
 	// The goat inside kept its history in its own scratch state directory.
-	if _, err := os.Stat(statePath(t, "history.jsonl")); err == nil {
+	if _, err := os.Stat(testutil.StatePath(t, "history.jsonl")); err == nil {
 		t.Error("the goat in the terminal wrote to this goat's state directory")
 	}
 }

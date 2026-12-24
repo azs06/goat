@@ -9,16 +9,15 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 )
 
-const deepSeekModelList = `{"object":"list","data":[{"id":"deepseek-v4-pro","object":"model","owned_by":"deepseek","max_output_tokens":32000},{"id":"deepseek-flash","object":"model","owned_by":"deepseek"}]}`
-
-func deepSeekThinking(s *sse, text string) *sse {
+func deepSeekThinking(s *testutil.SSE, text string) *testutil.SSE {
 	// DeepSeek's thinking blocks carry the reasoning text and may have no signature.
-	s.event("content_block_start", `{"type":"content_block_start","index":`+itoa(s.index)+`,"content_block":{"type":"thinking","thinking":""}}`)
-	s.event("content_block_delta", `{"type":"content_block_delta","index":`+itoa(s.index)+`,"delta":{"type":"thinking_delta","thinking":`+quote(text)+`}}`)
-	s.event("content_block_stop", `{"type":"content_block_stop","index":`+itoa(s.index)+`}`)
-	s.index++
+	s.Event("content_block_start", `{"type":"content_block_start","index":`+itoa(s.Index)+`,"content_block":{"type":"thinking","thinking":""}}`)
+	s.Event("content_block_delta", `{"type":"content_block_delta","index":`+itoa(s.Index)+`,"delta":{"type":"thinking_delta","thinking":`+quote(text)+`}}`)
+	s.Event("content_block_stop", `{"type":"content_block_stop","index":`+itoa(s.Index)+`}`)
+	s.Index++
 	return s
 }
 
@@ -32,10 +31,6 @@ func quote(text string) string {
 	return string(b)
 }
 
-func newDeepSeekTestProvider(fake *fakeAnthropic) provider.Provider {
-	return provider.NewDeepSeekFor(fake.server.URL+"/anthropic", "ds-key")
-}
-
 func TestDeepSeekRequestsAndReasoningReplay(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
@@ -46,13 +41,13 @@ func TestDeepSeekRequestsAndReasoningReplay(t *testing.T) {
 	t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
 
 	keepAlive := ": keep-alive\n\n"
-	fake := newFakeAnthropic(t,
-		keepAlive+deepSeekThinking(newSSE("ds_1"), "Need to list files.").toolUse("call_1", "read_dir", `{"path":"."}`).stop("tool_use", ""),
-		deepSeekThinking(newSSE("ds_2"), "Now answer.").text("Two files.").stop("end_turn", ""),
-		newSSE("ds_3").text("Bye.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		keepAlive+deepSeekThinking(testutil.NewSSE("ds_1"), "Need to list files.").ToolUse("call_1", "read_dir", `{"path":"."}`).Stop("tool_use", ""),
+		deepSeekThinking(testutil.NewSSE("ds_2"), "Now answer.").Text("Two files.").Stop("end_turn", ""),
+		testutil.NewSSE("ds_3").Text("Bye.").Stop("end_turn", ""),
 	)
-	fake.deepseekModels = deepSeekModelList
-	p := newDeepSeekTestProvider(fake)
+	fake.DeepSeekModels = testutil.DeepSeekModels
+	p := testutil.NewDeepSeek(fake)
 
 	conv, err := sendPromptStream(context.Background(), p, "list files", conversationState{}, turnOptions{model: "deepseek-v4-pro", effort: provider.EffortMedium})
 	if err != nil {
@@ -62,35 +57,35 @@ func TestDeepSeekRequestsAndReasoningReplay(t *testing.T) {
 		t.Fatalf("expected a deepseek conversation, got %q", conv.conversation.Provider)
 	}
 
-	var messageRequests []recordedRequest
-	for i := 0; i < fake.requestCount(); i++ {
-		if req := fake.request(i); req.body != nil {
+	var messageRequests []testutil.Request
+	for i := 0; i < fake.RequestCount(); i++ {
+		if req := fake.Request(i); req.Body != nil {
 			messageRequests = append(messageRequests, req)
 		}
 	}
 	first := messageRequests[0]
-	if got := first.header.Get("X-Api-Key"); got != "ds-key" {
+	if got := first.Header.Get("X-Api-Key"); got != "ds-key" {
 		t.Errorf("expected the DeepSeek key, got %q", got)
 	}
-	if auth := first.header.Get("Authorization"); auth != "" {
+	if auth := first.Header.Get("Authorization"); auth != "" {
 		t.Errorf("expected no Anthropic bearer token to be sent, got %q", auth)
 	}
-	if _, ok := first.body["thinking"]; ok {
-		t.Errorf("expected thinking to be left at DeepSeek's default, got %v", first.body["thinking"])
+	if _, ok := first.Body["thinking"]; ok {
+		t.Errorf("expected thinking to be left at DeepSeek's default, got %v", first.Body["thinking"])
 	}
-	if effort := first.body["output_config"].(map[string]any)["effort"]; effort != "high" {
+	if effort := first.Body["output_config"].(map[string]any)["effort"]; effort != "high" {
 		t.Errorf("expected medium to be sent as high, got %v", effort)
 	}
 	for _, field := range []string{"fallbacks", "cache_control"} {
-		if _, ok := first.body[field]; ok {
+		if _, ok := first.Body[field]; ok {
 			t.Errorf("expected no %s for DeepSeek", field)
 		}
 	}
-	if first.body["max_tokens"].(float64) != 32000 {
-		t.Errorf("expected max_tokens from DeepSeek's model list, got %v", first.body["max_tokens"])
+	if first.Body["max_tokens"].(float64) != 32000 {
+		t.Errorf("expected max_tokens from DeepSeek's model list, got %v", first.Body["max_tokens"])
 	}
 
-	replayed := messagesOf(t, messageRequests[1])[1].(map[string]any)["content"].([]any)[0].(map[string]any)
+	replayed := testutil.MessagesOf(t, messageRequests[1])[1].(map[string]any)["content"].([]any)[0].(map[string]any)
 	if replayed["type"] != "thinking" || replayed["thinking"] != "Need to list files." {
 		t.Fatalf("expected the reasoning to be sent back, got %v", replayed)
 	}
@@ -99,10 +94,10 @@ func TestDeepSeekRequestsAndReasoningReplay(t *testing.T) {
 	if _, err := sendPromptStream(context.Background(), p, "thanks", conv, turnOptions{model: "deepseek-v4-pro", effort: provider.EffortMedium}); err != nil {
 		t.Fatalf("second turn: %v", err)
 	}
-	third := messagesOf(t, messageRequests[0])
+	third := testutil.MessagesOf(t, messageRequests[0])
 	_ = third
-	last := fake.request(fake.requestCount() - 1)
-	messages := messagesOf(t, last)
+	last := fake.Request(fake.RequestCount() - 1)
+	messages := testutil.MessagesOf(t, last)
 	thinkingTexts := []string{}
 	for _, message := range messages {
 		if message.(map[string]any)["role"] != "assistant" {
@@ -125,20 +120,20 @@ func TestDeepSeekEffortMapping(t *testing.T) {
 
 	cases := map[provider.Effort]string{provider.EffortMinimal: "low", provider.EffortLow: "low", provider.EffortHigh: "high", provider.EffortXhigh: "high", provider.EffortMax: "max"}
 	for effort, want := range cases {
-		fake := newFakeAnthropic(t, newSSE("ds").text("ok").stop("end_turn", ""))
-		if _, err := sendPromptStream(context.Background(), newDeepSeekTestProvider(fake), "hi", conversationState{}, turnOptions{model: "deepseek-flash", effort: effort}); err != nil {
+		fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("ds").Text("ok").Stop("end_turn", ""))
+		if _, err := sendPromptStream(context.Background(), testutil.NewDeepSeek(fake), "hi", conversationState{}, turnOptions{model: "deepseek-flash", effort: effort}); err != nil {
 			t.Fatalf("%s: %v", effort, err)
 		}
-		if got := fake.request(0).body["output_config"].(map[string]any)["effort"]; got != want {
+		if got := fake.Request(0).Body["output_config"].(map[string]any)["effort"]; got != want {
 			t.Errorf("%s: expected %s, got %v", effort, want, got)
 		}
 	}
 
-	fake := newFakeAnthropic(t, newSSE("ds").text("ok").stop("end_turn", ""))
-	if _, err := sendPromptStream(context.Background(), newDeepSeekTestProvider(fake), "hi", conversationState{}, turnOptions{model: "deepseek-flash", effort: provider.EffortNone}); err != nil {
+	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("ds").Text("ok").Stop("end_turn", ""))
+	if _, err := sendPromptStream(context.Background(), testutil.NewDeepSeek(fake), "hi", conversationState{}, turnOptions{model: "deepseek-flash", effort: provider.EffortNone}); err != nil {
 		t.Fatalf("none: %v", err)
 	}
-	body := fake.request(0).body
+	body := fake.Request(0).Body
 	if thinking := body["thinking"].(map[string]any); thinking["type"] != "disabled" {
 		t.Errorf("expected effort none to turn thinking off, got %v", thinking)
 	}
@@ -155,23 +150,23 @@ func TestDeepSeekBusyServerIsRetried(t *testing.T) {
 	streamRetrySleeper = func(ctx context.Context, delay time.Duration) error { return nil }
 	t.Cleanup(func() { streamRetrySleeper = previousSleeper })
 
-	fake := newFakeAnthropic(t,
-		newSSE("ds_1").stop("insufficient_system_resource", ""),
-		newSSE("ds_2").text("ok").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("ds_1").Stop("insufficient_system_resource", ""),
+		testutil.NewSSE("ds_2").Text("ok").Stop("end_turn", ""),
 	)
-	conv, err := sendPromptStream(context.Background(), newDeepSeekTestProvider(fake), "hi", conversationState{}, turnOptions{model: "deepseek-flash", effort: provider.EffortHigh})
+	conv, err := sendPromptStream(context.Background(), testutil.NewDeepSeek(fake), "hi", conversationState{}, turnOptions{model: "deepseek-flash", effort: provider.EffortHigh})
 	if err != nil {
 		t.Fatalf("expected a retry, got %v", err)
 	}
-	if fake.requestCount() != 2 || len(conv.conversation.Messages) != 2 {
-		t.Fatalf("expected the busy response to be retried and discarded, got %d requests, %d messages", fake.requestCount(), len(conv.conversation.Messages))
+	if fake.RequestCount() != 2 || len(conv.conversation.Messages) != 2 {
+		t.Fatalf("expected the busy response to be retried and discarded, got %d requests, %d messages", fake.RequestCount(), len(conv.conversation.Messages))
 	}
 }
 
 func TestDeepSeekModelsAndCredentials(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, false, false)
+	testutil.SetCredentials(t, false, false)
 	t.Setenv("DEEPSEEK_API_KEY", "ds-key")
 
 	choices := provider.ModelChoices(provider.Model{}, nil)
@@ -191,13 +186,13 @@ func TestDeepSeekModelsAndCredentials(t *testing.T) {
 		t.Fatalf("expected GOAT_MODEL to pick DeepSeek, got %v", model)
 	}
 
-	fake := newFakeAnthropic(t)
-	fake.deepseekModels = deepSeekModelList
-	ids, err := newDeepSeekTestProvider(fake).ListModels(context.Background())
+	fake := testutil.NewFakeAnthropic(t)
+	fake.DeepSeekModels = testutil.DeepSeekModels
+	ids, err := testutil.NewDeepSeek(fake).ListModels(context.Background())
 	if err != nil || strings.Join(ids, ",") != "deepseek-v4-pro,deepseek-flash" {
 		t.Fatalf("expected DeepSeek's model list, got %v (%v)", ids, err)
 	}
-	if auth := fake.request(0).header.Get("Authorization"); auth != "Bearer ds-key" {
+	if auth := fake.Request(0).Header.Get("Authorization"); auth != "Bearer ds-key" {
 		t.Fatalf("expected the DeepSeek key on the model list, got %q", auth)
 	}
 }
@@ -206,11 +201,11 @@ func TestDeepSeekReasoningRejectionTriggersRecovery(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	fake := newFakeAnthropic(t)
-	fake.reject = func(body map[string]any) (int, string, bool) {
+	fake := testutil.NewFakeAnthropic(t)
+	fake.Reject = func(body map[string]any) (int, string, bool) {
 		return http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"The reasoning_content in the thinking mode must be passed back to the API."}}`, true
 	}
-	_, _, err := newDeepSeekTestProvider(fake).Send(context.Background(), provider.Request{Model: "deepseek-flash", UserText: "hi"}, nil)
+	_, _, err := testutil.NewDeepSeek(fake).Send(context.Background(), provider.Request{Model: "deepseek-flash", UserText: "hi"}, nil)
 	if !provider.IsThinkingBindingError(err) {
 		t.Fatalf("expected the rejection to be recognised, got %v", err)
 	}
@@ -219,12 +214,12 @@ func TestDeepSeekReasoningRejectionTriggersRecovery(t *testing.T) {
 func TestDeepSeekUnknownModelIsRefused(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, false, false)
+	testutil.SetCredentials(t, false, false)
 	t.Setenv("DEEPSEEK_API_KEY", "ds-key")
 
-	fake := newFakeAnthropic(t)
-	fake.deepseekModels = deepSeekModelList
-	cfg := &config{model: provider.Model{Provider: provider.DeepSeek, ID: "deepseek-v4-pro"}, reasoningEffort: provider.EffortHigh, providers: map[string]provider.Provider{provider.DeepSeek: newDeepSeekTestProvider(fake)}}
+	fake := testutil.NewFakeAnthropic(t)
+	fake.DeepSeekModels = testutil.DeepSeekModels
+	cfg := &config{model: provider.Model{Provider: provider.DeepSeek, ID: "deepseek-v4-pro"}, reasoningEffort: provider.EffortHigh, providers: map[string]provider.Provider{provider.DeepSeek: testutil.NewDeepSeek(fake)}}
 
 	err := commandModel(context.Background(), cfg, []string{"deepseek-v4-por"})
 	if err == nil || !strings.Contains(err.Error(), "no model named") {
@@ -244,9 +239,9 @@ func TestStreamDroppedAfterKeepAliveOrPingIsRetried(t *testing.T) {
 	t.Cleanup(func() { streamRetrySleeper = previousSleeper })
 
 	for name, prelude := range map[string]string{"keep-alive": ": keep-alive\n\n", "ping": "event: ping\ndata: {\"type\":\"ping\"}\n\n"} {
-		fake := newFakeAnthropic(t, "unused", newSSE("ds_2").text("ok").stop("end_turn", ""))
-		fake.dropAfter = prelude
-		if _, err := sendPromptStream(context.Background(), newDeepSeekTestProvider(fake), "hi", conversationState{}, turnOptions{model: "deepseek-flash", effort: provider.EffortHigh}); err != nil {
+		fake := testutil.NewFakeAnthropic(t, "unused", testutil.NewSSE("ds_2").Text("ok").Stop("end_turn", ""))
+		fake.DropAfter = prelude
+		if _, err := sendPromptStream(context.Background(), testutil.NewDeepSeek(fake), "hi", conversationState{}, turnOptions{model: "deepseek-flash", effort: provider.EffortHigh}); err != nil {
 			t.Fatalf("%s: expected the dropped stream to be retried, got %v", name, err)
 		}
 	}

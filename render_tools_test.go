@@ -9,15 +9,9 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
-
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/testutil"
 )
-
-func withToolTestColor(t *testing.T, enabled bool) {
-	t.Helper()
-	t.Cleanup(style.SetEnabled(enabled))
-	t.Cleanup(style.SetTrueColor(false))
-}
 
 func toolTestCall(name, args string) provider.ToolCall {
 	return provider.ToolCall{ID: "1", Name: name, Arguments: args}
@@ -32,7 +26,7 @@ func toolTestLines(n int) string {
 }
 
 func TestRenderToolHeaderPlain(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 
 	cases := []struct {
 		call provider.ToolCall
@@ -59,7 +53,7 @@ func TestRenderToolHeaderPlain(t *testing.T) {
 
 func TestRenderToolHeaderTruncatesToWidth(t *testing.T) {
 	for _, color := range []bool{false, true} {
-		withToolTestColor(t, color)
+		testutil.WithColor(t, color)
 		header := renderToolHeader(toolTestCall("run_bash", `{"command":"`+strings.Repeat("x", 200)+`"}`), 40)
 		if style.VisibleWidth(header) > 40 {
 			t.Fatalf("color=%v: header is %d cells wide: %q", color, style.VisibleWidth(header), header)
@@ -71,7 +65,7 @@ func TestRenderToolHeaderTruncatesToWidth(t *testing.T) {
 }
 
 func TestRenderToolHeaderColor(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	header := renderToolHeader(toolTestCall("read_file", `{"path":"main.go"}`), 80)
 	if !strings.Contains(header, style.Strong.Style().Open()+"Read") || !strings.Contains(header, style.Accent.Style().Open()) {
 		t.Fatalf("header should have a bold name and accent bullet: %q", header)
@@ -82,7 +76,7 @@ func TestRenderToolHeaderColor(t *testing.T) {
 }
 
 func TestRenderToolResultSummaries(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 
 	cases := []struct {
 		name   string
@@ -105,7 +99,7 @@ func TestRenderToolResultSummaries(t *testing.T) {
 }
 
 func TestRenderToolResultHidesExtraLines(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	output := "Bash output for \"seq 20\" in .:\n" + toolTestLines(20)
 	got := renderToolResult(toolTestCall("run_bash", `{"command":"seq 20"}`), output, nil, 0, 80)
 	lines := strings.Split(got, "\n")
@@ -126,14 +120,14 @@ func TestRenderToolResultDiff(t *testing.T) {
 	output := "Preview for write_file on a.txt:\n--- a.txt\n+++ a.txt\n-old\n+new"
 	c := toolTestCall("write_file", `{"path":"a.txt","content":"new","preview":true}`)
 
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	plain := renderToolResult(c, output, nil, 0, 80)
 	want := "  | Preview, no changes made\n  | --- a.txt\n  | +++ a.txt\n  | -old\n  | +new"
 	if plain != want {
 		t.Fatalf("plain diff = %q, want %q", plain, want)
 	}
 
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	colored := renderToolResult(c, output, nil, 0, 80)
 	if !strings.Contains(colored, style.DiffAdded.Style().Open()+"+new") || !strings.Contains(colored, style.DiffRemoved.Style().Open()+"-old") {
 		t.Fatalf("diff lines should be green and red: %q", colored)
@@ -141,7 +135,7 @@ func TestRenderToolResultDiff(t *testing.T) {
 }
 
 func TestRenderToolResultAppliedEdit(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	c := toolTestCall("edit_file", `{"path":"a.go","old_text":"keep\nold\n","new_text":"keep\nnew\nmore\n"}`)
 	got := renderToolResult(c, "File a.go edited successfully. Replaced 1 occurrence(s).", nil, 0, 80)
 	want := "  | Added 2 lines, removed 1 line\n  |  keep\n  | -old\n  | +new\n  | +more"
@@ -151,14 +145,14 @@ func TestRenderToolResultAppliedEdit(t *testing.T) {
 }
 
 func TestRenderToolResultErrors(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	err := errors.New("exit status 1\nBash output for \"false\" in .:\nboom")
 	got := renderToolResult(toolTestCall("run_bash", `{"command":"false"}`), "", err, 0, 80)
 	if got != "  | Error: exit status 1\n  | boom" {
 		t.Fatalf("got %q", got)
 	}
 
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	colored := renderToolResult(toolTestCall("read_file", `{}`), "", errors.New("no such file"), 0, 80)
 	if !strings.Contains(colored, style.Error.Style().Open()+"Error: no such file") {
 		t.Fatalf("error should be red: %q", colored)
@@ -166,7 +160,7 @@ func TestRenderToolResultErrors(t *testing.T) {
 }
 
 func TestRenderToolResultElapsed(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	c := toolTestCall("copy_file", `{}`)
 	if got := renderToolResult(c, "done", nil, 500*time.Millisecond, 80); got != "  | done" {
 		t.Fatalf("sub-second calls should not show elapsed time: %q", got)
@@ -178,7 +172,7 @@ func TestRenderToolResultElapsed(t *testing.T) {
 
 func TestRenderToolOutputEscapesControlChars(t *testing.T) {
 	for _, color := range []bool{false, true} {
-		withToolTestColor(t, color)
+		testutil.WithColor(t, color)
 		output := "Bash output for \"x\" in .:\n\x1b[31mred\rhidden"
 		got := renderToolResult(toolTestCall("run_bash", `{"command":"x"}`), output, nil, 0, 80)
 		if strings.Contains(got, "\r") || strings.Contains(style.StripANSI(got), "\x1b") {
@@ -194,7 +188,7 @@ func TestRenderToolOutputEscapesControlChars(t *testing.T) {
 }
 
 func TestRenderToolResultClipsLongLines(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	output := "Bash output for \"x\" in .:\nfirst\n" + strings.Repeat("y", 300)
 	for _, line := range strings.Split(renderToolResult(toolTestCall("run_bash", `{}`), output, nil, 0, 60), "\n") {
 		if style.VisibleWidth(line) > 60 {
@@ -204,7 +198,7 @@ func TestRenderToolResultClipsLongLines(t *testing.T) {
 }
 
 func TestRenderToolResultInterruptedAndTruncatedTree(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	if got := renderToolResult(toolTestCall("run_bash", `{"command":"x"}`), "", context.Canceled, 0, 80); got != "  | Interrupted" {
 		t.Errorf("cancelled call: %q", got)
 	}
@@ -215,7 +209,7 @@ func TestRenderToolResultInterruptedAndTruncatedTree(t *testing.T) {
 }
 
 func TestRenderToolHeaderLongFlagsFit(t *testing.T) {
-	withToolTestColor(t, true)
+	testutil.WithColor(t, true)
 	c := toolTestCall("run_bash", `{"command":"go test ./... -run SomethingLong","workdir":"internal/some/very/long/nested/directory/path/here"}`)
 	for _, width := range []int{40, 20} {
 		if got := style.VisibleWidth(renderToolHeader(c, width)); got > width {
@@ -225,7 +219,7 @@ func TestRenderToolHeaderLongFlagsFit(t *testing.T) {
 }
 
 func TestLogToolCallPlainIsNotClipped(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	command := "echo " + strings.Repeat("a", 120) + " && rm -rf /tmp/x"
 	if got := renderToolHeader(toolTestCall("run_bash", `{"command":"`+command+`"}`), toolRenderWidth()); !strings.Contains(got, "&& rm -rf /tmp/x") {
 		t.Errorf("plain header was clipped: %q", got)

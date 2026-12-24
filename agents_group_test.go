@@ -11,27 +11,27 @@ import (
 	"testing"
 	"time"
 
-	"go.uber.org/goleak"
-
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
+	"go.uber.org/goleak"
 )
 
 // threeSpawns is a main response with three foreground spawn_agent calls, for the
 // children [[c1]], [[c2]] and [[c3]].
 func threeSpawns() string {
-	sse := newSSE("m1").text("Asking three agents.")
+	sse := testutil.NewSSE("m1").Text("Asking three agents.")
 	for i := 1; i <= 3; i++ {
-		sse = sse.toolUse(fmt.Sprintf("tm%d", i), tools.SpawnAgent, fmt.Sprintf(`{"description":"look %d","prompt":"[[c%d]] read f%d.txt"}`, i, i, i))
+		sse = sse.ToolUse(fmt.Sprintf("tm%d", i), tools.SpawnAgent, fmt.Sprintf(`{"description":"look %d","prompt":"[[c%d]] read f%d.txt"}`, i, i, i))
 	}
-	return sse.stop("tool_use", "")
+	return sse.Stop("tool_use", "")
 }
 
 // readingChild is a child that reads its file, then reports what it says.
 func readingChild(i int) []string {
 	return []string{
-		newSSE(fmt.Sprintf("c%d-1", i)).toolUse(fmt.Sprintf("tc%d", i), "read_file", fmt.Sprintf(`{"path":"f%d.txt"}`, i)).stop("tool_use", ""),
-		newSSE(fmt.Sprintf("c%d-2", i)).text(fmt.Sprintf("report %d: f%d.txt says %d", i, i, i)).stop("end_turn", ""),
+		testutil.NewSSE(fmt.Sprintf("c%d-1", i)).ToolUse(fmt.Sprintf("tc%d", i), "read_file", fmt.Sprintf(`{"path":"f%d.txt"}`, i)).Stop("tool_use", ""),
+		testutil.NewSSE(fmt.Sprintf("c%d-2", i)).Text(fmt.Sprintf("report %d: f%d.txt says %d", i, i, i)).Stop("end_turn", ""),
 	}
 }
 
@@ -39,9 +39,9 @@ func readingChild(i int) []string {
 // side by side. Each child's first request waits until all three have arrived, which
 // they never would one after another.
 func TestSpawnsOfOneResponseRunAtTheSameTime(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	fake := newRoutedAnthropic(t, map[string][]string{
-		"[[main]]": {threeSpawns(), newSSE("m2").text("All three reported.").stop("end_turn", "")},
+		"[[main]]": {threeSpawns(), testutil.NewSSE("m2").Text("All three reported.").Stop("end_turn", "")},
 		"[[c1]]":   readingChild(1),
 		"[[c2]]":   readingChild(2),
 		"[[c3]]":   readingChild(3),
@@ -143,9 +143,9 @@ func TestSpawnsOfOneResponseRunAtTheSameTime(t *testing.T) {
 // TestSpawnGroupLargerThanTheLimitWaitsForSlots: with one slot, the agents of three
 // spawns run one at a time, without the limit error.
 func TestSpawnGroupLargerThanTheLimitWaitsForSlots(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	fake := newRoutedAnthropic(t, map[string][]string{
-		"[[main]]": {threeSpawns(), newSSE("m2").text("Done.").stop("end_turn", "")},
+		"[[main]]": {threeSpawns(), testutil.NewSSE("m2").Text("Done.").Stop("end_turn", "")},
 		"[[c1]]":   readingChild(1),
 		"[[c2]]":   readingChild(2),
 		"[[c3]]":   readingChild(3),
@@ -177,7 +177,7 @@ func TestSpawnGroupLargerThanTheLimitWaitsForSlots(t *testing.T) {
 // TestSpawnGroupGetsTheLimitErrorWhenOthersHoldTheSlots: when other agents hold every slot, the
 // group's calls get the limit error, as a single spawn does, instead of waiting.
 func TestSpawnGroupGetsTheLimitErrorWhenOthersHoldTheSlots(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	fake := newRoutedAnthropic(t, map[string][]string{"[[busy]]": {blockStream}})
 	_, h := agentTestConfig(t, fake, subagent.Config{MaxRunning: 1}, false)
 	busy, err := h.start(tools.SpawnRequest{Prompt: "[[busy]] wait", Mode: tools.AgentModeExplore}, "busy", h.settings, activeConversationID, false)
@@ -204,7 +204,7 @@ func TestSpawnGroupGetsTheLimitErrorWhenOthersHoldTheSlots(t *testing.T) {
 func TestInterruptStopsTheWholeSpawnGroup(t *testing.T) {
 	ignore := goleak.IgnoreCurrent()
 	baseline := runtime.NumGoroutine()
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	fake := newRoutedAnthropic(t, map[string][]string{
 		"[[main]]": {threeSpawns()},
 		"[[c1]]":   {blockStream},
@@ -277,11 +277,11 @@ func TestInterruptStopsTheWholeSpawnGroup(t *testing.T) {
 
 // TestSingleSpawnIsNotGrouped: one spawn_agent call in a response runs as before.
 func TestSingleSpawnIsNotGrouped(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	fake := newRoutedAnthropic(t, map[string][]string{
 		"[[main]]": {
-			newSSE("m1").toolUse("tm1", tools.SpawnAgent, `{"description":"only","prompt":"[[c1]] read f1.txt"}`).stop("tool_use", ""),
-			newSSE("m2").text("Done.").stop("end_turn", ""),
+			testutil.NewSSE("m1").ToolUse("tm1", tools.SpawnAgent, `{"description":"only","prompt":"[[c1]] read f1.txt"}`).Stop("tool_use", ""),
+			testutil.NewSSE("m2").Text("Done.").Stop("end_turn", ""),
 		},
 		"[[c1]]": readingChild(1),
 	})
@@ -314,11 +314,11 @@ func writeTestFile(t *testing.T, name, content string) {
 // frees may go to another agent's waiting message instead of the next member. That
 // member then either runs or gets the limit error, never an empty report.
 func TestQueuedGroupMemberNeverGetsAnEmptyReport(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	fake := newRoutedAnthropic(t, map[string][]string{
-		"[[a0]]": {newSSE("o1").text("a0 first").stop("end_turn", ""), newSSE("o2").text("a0 second").stop("end_turn", "")},
-		"[[x1]]": {newSSE("x1").text("x1 report").stop("end_turn", "")},
-		"[[x2]]": {newSSE("x2").text("x2 report").stop("end_turn", "")},
+		"[[a0]]": {testutil.NewSSE("o1").Text("a0 first").Stop("end_turn", ""), testutil.NewSSE("o2").Text("a0 second").Stop("end_turn", "")},
+		"[[x1]]": {testutil.NewSSE("x1").Text("x1 report").Stop("end_turn", "")},
+		"[[x2]]": {testutil.NewSSE("x2").Text("x2 report").Stop("end_turn", "")},
 	})
 	release := make(chan struct{})
 	fake.hold = map[string]chan struct{}{"[[x1]]": release}
@@ -333,7 +333,7 @@ func TestQueuedGroupMemberNeverGetsAnEmptyReport(t *testing.T) {
 			{Description: "x2", Prompt: "[[x2]] go", Mode: tools.AgentModeExplore, CallID: "x2"},
 		})
 		defer done()
-		waitFor(t, "x1's request", func() bool { return len(fake.requests("[[x1]]")) == 1 })
+		testutil.WaitFor(t, "x1's request", func() bool { return len(fake.requests("[[x1]]")) == 1 })
 		// a1 waits for the slot x1 holds, beside x2.
 		if d, err := h.m.Deliver("a1", "[[a0]] again", false); err != nil || d != subagent.Queued {
 			t.Fatalf("expected the message queued, got %v %v", d, err)
@@ -364,11 +364,11 @@ func TestQueuedGroupMemberNeverGetsAnEmptyReport(t *testing.T) {
 		}
 	})
 	// a1's second turn runs from its message in either case.
-	waitFor(t, "every turn to end", func() bool { return h.m.Active() == 0 })
+	testutil.WaitFor(t, "every turn to end", func() bool { return h.m.Active() == 0 })
 }
 
 func TestGroupSpinnerLabel(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	if got, want := groupSpinnerLabel(3, []string{"a1 Reading", "a2 working"}, 1), "3 agents - a1 Reading - a2 working - 1 waiting"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -379,20 +379,20 @@ func TestGroupSpinnerLabel(t *testing.T) {
 
 // spawnsAfter is a main response with one call of another tool, then foreground
 // spawn_agent calls for the children [[c1]] and [[c2]].
-func spawnsAfter(first *sse) string {
+func spawnsAfter(first *testutil.SSE) string {
 	for i := 1; i <= 2; i++ {
-		first = first.toolUse(fmt.Sprintf("tm%d", i), tools.SpawnAgent, fmt.Sprintf(`{"description":"look %d","prompt":"[[c%d]] read f%d.txt"}`, i, i, i))
+		first = first.ToolUse(fmt.Sprintf("tm%d", i), tools.SpawnAgent, fmt.Sprintf(`{"description":"look %d","prompt":"[[c%d]] read f%d.txt"}`, i, i, i))
 	}
-	return first.stop("tool_use", "")
+	return first.Stop("tool_use", "")
 }
 
 // TestWaitBeforeASpawnGroupDoesNotTakeItsReports: a wait placed before a group's spawns
 // in the same response runs before the group's agents exist, so it cannot pick up their
 // reports, and each report reaches the model once, from its own call.
 func TestWaitBeforeASpawnGroupDoesNotTakeItsReports(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	fake := newRoutedAnthropic(t, map[string][]string{
-		"[[main]]": {spawnsAfter(newSSE("m1").toolUse("tw0", tools.WaitAgents, `{}`)), newSSE("m2").text("Done.").stop("end_turn", "")},
+		"[[main]]": {spawnsAfter(testutil.NewSSE("m1").ToolUse("tw0", tools.WaitAgents, `{}`)), testutil.NewSSE("m2").Text("Done.").Stop("end_turn", "")},
 		"[[c1]]":   readingChild(1),
 		"[[c2]]":   readingChild(2),
 	})
@@ -427,9 +427,9 @@ func TestWaitBeforeASpawnGroupDoesNotTakeItsReports(t *testing.T) {
 // reaches the group's first call, so a call before it in the response runs first and
 // sees none of them.
 func TestSpawnGroupStartsAfterTheCallsBeforeIt(t *testing.T) {
-	withToolTestColor(t, false)
+	testutil.WithColor(t, false)
 	fake := newRoutedAnthropic(t, map[string][]string{
-		"[[main]]": {spawnsAfter(newSSE("m1").toolUse("ts0", tools.AgentStatus, `{}`)), newSSE("m2").text("Done.").stop("end_turn", "")},
+		"[[main]]": {spawnsAfter(testutil.NewSSE("m1").ToolUse("ts0", tools.AgentStatus, `{}`)), testutil.NewSSE("m2").Text("Done.").Stop("end_turn", "")},
 		"[[c1]]":   readingChild(1),
 		"[[c2]]":   readingChild(2),
 	})
@@ -458,9 +458,9 @@ func TestSpawnGroupStartsAfterTheCallsBeforeIt(t *testing.T) {
 // TestBackgroundSpawnBeforeAGroupGetsItsSlot: a background spawn before a group's
 // spawns in the same response starts first, so the group cannot take its slot.
 func TestBackgroundSpawnBeforeAGroupGetsItsSlot(t *testing.T) {
-	withToolTestColor(t, true) // background agents need the interactive terminal
+	testutil.WithColor(t, true) // background agents need the interactive terminal
 	fake := newRoutedAnthropic(t, map[string][]string{
-		"[[main]]": {spawnsAfter(newSSE("m1").toolUse("tb0", tools.SpawnAgent, `{"description":"behind","prompt":"[[bg]] wait","background":true}`)), newSSE("m2").text("Done.").stop("end_turn", "")},
+		"[[main]]": {spawnsAfter(testutil.NewSSE("m1").ToolUse("tb0", tools.SpawnAgent, `{"description":"behind","prompt":"[[bg]] wait","background":true}`)), testutil.NewSSE("m2").Text("Done.").Stop("end_turn", "")},
 		"[[bg]]":   {blockStream},
 		"[[c1]]":   readingChild(1),
 		"[[c2]]":   readingChild(2),
@@ -492,7 +492,7 @@ func TestBackgroundSpawnBeforeAGroupGetsItsSlot(t *testing.T) {
 // group starts nothing again, and a background call ends the group, so it starts in its
 // own turn.
 func TestPrestartSpawnsGroupsOnlyTheForegroundCallsInARow(t *testing.T) {
-	withToolTestColor(t, true) // background agents need the interactive terminal
+	testutil.WithColor(t, true) // background agents need the interactive terminal
 	fake := newRoutedAnthropic(t, map[string][]string{"[[x]]": {blockStream}})
 	_, h := agentTestConfig(t, fake, subagent.Config{MaxRunning: 8}, true)
 	ctx := context.Background()

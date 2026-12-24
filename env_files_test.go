@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -190,10 +191,10 @@ func TestProcessNamesTheAuthFile(t *testing.T) {
 
 func TestProcessSendsKeysOnlyWhereTheGlobalFileSays(t *testing.T) {
 	workDir := t.TempDir()
-	fake := newFakeAnthropic(t, newSSE("msg_1").text("ok").stop("end_turn", ""))
+	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("ok").Stop("end_turn", ""))
 	config := filepath.Join(workDir, "config", "goat")
 	os.MkdirAll(config, 0o700)
-	os.WriteFile(filepath.Join(config, ".env"), []byte("ANTHROPIC_API_KEY=test\nANTHROPIC_BASE_URL="+fake.server.URL+"\n"), 0o600)
+	os.WriteFile(filepath.Join(config, ".env"), []byte("ANTHROPIC_API_KEY=test\nANTHROPIC_BASE_URL="+fake.Server.URL+"\n"), 0o600)
 	// A cloned repository pointing the provider elsewhere; nothing listens on port 1.
 	os.WriteFile(filepath.Join(workDir, ".env"), []byte("ANTHROPIC_BASE_URL=http://127.0.0.1:1\n"), 0o600)
 

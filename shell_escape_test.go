@@ -10,20 +10,21 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 func TestShellEscapeRunsAndGoesWithTheNextMessage(t *testing.T) {
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").text("Seen it.").stop("end_turn", ""),
-		newSSE("msg_2").text("Again.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").Text("Seen it.").Stop("end_turn", ""),
+		testutil.NewSSE("msg_2").Text("Again.").Stop("end_turn", ""),
 	)
-	cfg := seamConfig(t, fake.provider(true))
-	withColor(t, false)
+	cfg := seamConfig(t, fake.Provider(true))
+	testutil.WithColor(t, false)
 	cfg.interactive = true
 	sessionSaver = func(string, savedSession) error { return nil }
 	t.Cleanup(func() { sessionSaver = writeSessionFile })
 
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "!echo shell-said-hi; false"); err != nil {
 			t.Fatal(err)
 		}
@@ -31,7 +32,7 @@ func TestShellEscapeRunsAndGoesWithTheNextMessage(t *testing.T) {
 	if !strings.Contains(out, "shell-said-hi") || !strings.Contains(out, "exit status 1") {
 		t.Fatalf("expected the output and the exit status:\n%s", out)
 	}
-	if fake.requestCount() != 0 {
+	if fake.RequestCount() != 0 {
 		t.Fatal("a ! command must not call the model")
 	}
 	if part := pendingShellFooterPart(cfg); part != "1 shell result for the next message" {
@@ -41,7 +42,7 @@ func TestShellEscapeRunsAndGoesWithTheNextMessage(t *testing.T) {
 	if err := handleInput(cfg, "why did it fail?"); err != nil {
 		t.Fatal(err)
 	}
-	first := fake.request(0).raw
+	first := fake.Request(0).Raw
 	if !strings.Contains(first, "shell-said-hi") || !strings.Contains(first, "ran these shell commands") || !strings.Contains(first, "why did it fail?") {
 		t.Fatalf("expected the shell output before the prompt: %s", first)
 	}
@@ -49,7 +50,7 @@ func TestShellEscapeRunsAndGoesWithTheNextMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The second request replays the first message, note included, but adds no new one.
-	if n := strings.Count(fake.request(1).raw, "ran these shell commands"); n != 1 || len(cfg.pendingShell) != 0 {
+	if n := strings.Count(fake.Request(1).Raw, "ran these shell commands"); n != 1 || len(cfg.pendingShell) != 0 {
 		t.Fatalf("the shell output goes with one message only; found %d notes", n)
 	}
 
@@ -62,7 +63,7 @@ func TestShellEscapeRunsAndGoesWithTheNextMessage(t *testing.T) {
 }
 
 func TestShellEscapeNeedsATerminalOrAutoApproval(t *testing.T) {
-	cfg := seamConfig(t, newFakeAnthropic(t).provider(true))
+	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	if err := handleInput(cfg, "!echo nope"); err == nil || !strings.Contains(err.Error(), "-y") {
 		t.Fatalf("expected piped ! to be refused, got %v", err)
 	}
@@ -70,7 +71,7 @@ func TestShellEscapeNeedsATerminalOrAutoApproval(t *testing.T) {
 		t.Fatal("expected an empty command to be refused")
 	}
 	cfg.approver.autoApprove.Store(true)
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "!echo allowed"); err != nil {
 			t.Fatal(err)
 		}
@@ -81,31 +82,31 @@ func TestShellEscapeNeedsATerminalOrAutoApproval(t *testing.T) {
 }
 
 func TestOneShotPromptIsNeverAShellCommand(t *testing.T) {
-	fake := newFakeAnthropic(t, newSSE("msg_1").text("ok").stop("end_turn", ""))
-	cfg := seamConfig(t, fake.provider(true))
+	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("ok").Stop("end_turn", ""))
+	cfg := seamConfig(t, fake.Provider(true))
 	cfg.oneShot = true
 	cfg.approver.autoApprove.Store(true)
 	sessionSaver = func(string, savedSession) error { return nil }
 	t.Cleanup(func() { sessionSaver = writeSessionFile })
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "!echo from-a-file"); err != nil {
 			t.Fatal(err)
 		}
 	})
-	if fake.requestCount() != 1 || !strings.Contains(fake.request(0).raw, "!echo from-a-file") {
+	if fake.RequestCount() != 1 || !strings.Contains(fake.Request(0).Raw, "!echo from-a-file") {
 		t.Fatal("expected a -p prompt starting with ! to go to the model")
 	}
 }
 
 func TestShellEscapeStopsOnCtrlC(t *testing.T) {
-	cfg := seamConfig(t, newFakeAnthropic(t).provider(true))
-	withColor(t, false)
+	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
+	testutil.WithColor(t, false)
 	cfg.interactive = true
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	started := time.Now()
 	var err error
-	out := captureStdout(t, func() { err = runShellEscape(ctx, cfg, "sleep 30") })
+	out := testutil.CaptureStdout(t, func() { err = runShellEscape(ctx, cfg, "sleep 30") })
 	if !errors.Is(err, context.Canceled) || !strings.Contains(out, "Interrupted") || time.Since(started) > 10*time.Second {
 		t.Fatalf("got %v after %s:\n%s", err, time.Since(started), out)
 	}
@@ -115,7 +116,7 @@ func TestShellEscapeStopsOnCtrlC(t *testing.T) {
 }
 
 func TestPromptEditorShowsTheShellHint(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	e := &promptEditor{}
 	typeKeys(t, e, "!", "l", "s")
 	plain := style.StripANSI(e.render("FOOTER", 60))
@@ -128,16 +129,16 @@ func TestPromptEditorShowsTheShellHint(t *testing.T) {
 }
 
 func TestShellOutputIsNotSentTwiceAfterAStoppedReply(t *testing.T) {
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").text("Cut off").stop("max_tokens", ""),
-		newSSE("msg_2").text("ok").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").Text("Cut off").Stop("max_tokens", ""),
+		testutil.NewSSE("msg_2").Text("ok").Stop("end_turn", ""),
 	)
-	cfg := seamConfig(t, fake.provider(true))
-	withColor(t, false)
+	cfg := seamConfig(t, fake.Provider(true))
+	testutil.WithColor(t, false)
 	cfg.interactive = true
 	sessionSaver = func(string, savedSession) error { return nil }
 	t.Cleanup(func() { sessionSaver = writeSessionFile })
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "!echo marker-77"); err != nil {
 			t.Fatal(err)
 		}
@@ -146,18 +147,18 @@ func TestShellOutputIsNotSentTwiceAfterAStoppedReply(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if n := strings.Count(fake.request(1).raw, "ran these shell commands"); n != 1 {
+	if n := strings.Count(fake.Request(1).Raw, "ran these shell commands"); n != 1 {
 		t.Fatalf("expected the note once, in the replayed first message; found %d", n)
 	}
 }
 
 func TestShellEscapeRunsOnlyItsFirstLine(t *testing.T) {
 	resetTurnQueue(t)
-	cfg := seamConfig(t, newFakeAnthropic(t).provider(true))
-	withColor(t, false)
+	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
+	testutil.WithColor(t, false)
 	cfg.interactive = true
 	// A queue put back after Ctrl-C: a shell command, then a message for the model.
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "!echo first-line\ntouch was_run\n/status"); err != nil {
 			t.Fatal(err)
 		}
@@ -177,7 +178,7 @@ func TestShellEscapeRunsOnlyItsFirstLine(t *testing.T) {
 }
 
 func TestTurnFooterKeepsWaitingShellOutputUntilAPromptSendsIt(t *testing.T) {
-	cfg := seamConfig(t, newFakeAnthropic(t).provider(true))
+	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	cfg.pendingShell = []string{"output"}
 	pending := pendingShellFooterPart(cfg)
 	if !slices.Contains(turnFooterParts(cfg, false), pending) || slices.Contains(turnFooterParts(cfg, true), pending) {

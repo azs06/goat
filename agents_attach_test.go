@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 // attachForTest opens the attach view of a with key capture on, runs during while it
@@ -17,7 +18,7 @@ func attachForTest(t *testing.T, ctx context.Context, h *agentHost, cfg *config,
 	done := make(chan error, 1)
 	captureTerminal(t, func() {
 		go func() { done <- h.attach(ctx, cfg, a) }()
-		waitFor(t, "the attach view", func() bool {
+		testutil.WaitFor(t, "the attach view", func() bool {
 			turnQueue.mu.Lock()
 			defer turnQueue.mu.Unlock()
 			return turnQueue.emptyHint != ""
@@ -45,7 +46,7 @@ func TestAttachSetsAsideTheDraftForMain(t *testing.T) {
 		}
 		enqueue("hello")
 		nudgeLineQueued()
-		waitFor(t, "the message", func() bool { return len(runner.seen()) == 2 })
+		testutil.WaitFor(t, "the message", func() bool { return len(runner.seen()) == 2 })
 		enqueue("/back")
 		nudgeLineQueued()
 	})
@@ -83,7 +84,7 @@ func TestCtrlCOutOfAttachKeepsMainsLinesInThePrompt(t *testing.T) {
 
 // Lines queued for main before the attach view opened stay main's.
 func TestAttachLeavesLinesQueuedForMain(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	resetTurnQueue(t)
 	saved := currentKeyCapture()
 	setActiveKeyCapture(&keyCapture{})
@@ -91,13 +92,13 @@ func TestAttachLeavesLinesQueuedForMain(t *testing.T) {
 	runner := &echoRunner{}
 	cfg, h := uiTestHost(t, runner.run)
 	a := spawnTest(t, h, "helper", "first")
-	waitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
+	testutil.WaitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
 
 	enqueue("now fix the test")
 	done := make(chan error, 1)
 	captureTerminal(t, func() {
 		go func() { done <- h.attach(context.Background(), cfg, a) }()
-		waitFor(t, "the attach view", func() bool {
+		testutil.WaitFor(t, "the attach view", func() bool {
 			turnQueue.mu.Lock()
 			defer turnQueue.mu.Unlock()
 			return len(turnQueue.items) == 0
@@ -135,7 +136,7 @@ func waitChan(cond func() bool) <-chan struct{} {
 // An agent event while a paste is coming in waits for the paste to end: the rest of it
 // would otherwise be typed into the next prompt and its newline would send the line.
 func TestIdlePromptDoesNotGiveWayInTheMiddleOfAPaste(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	noCbreak(t)
 	input, keys := keyPipe(t)
 	changed := make(chan struct{}, 1)
@@ -149,7 +150,7 @@ func TestIdlePromptDoesNotGiveWayInTheMiddleOfAPaste(t *testing.T) {
 		footer: func() string { footers.Add(1); return "FOOTER" },
 	}
 	result := editInBackground(t, context.Background(), input, events)
-	waitFor(t, "the prompt", func() bool { return checks.Load() == 1 })
+	testutil.WaitFor(t, "the prompt", func() bool { return checks.Load() == 1 })
 	io.WriteString(keys, pasteStart+"rm -rf build")
 	// Wake the prompt until a wake finds it inside the paste: interrupt is only asked
 	// outside one, so a redraw with no check means the paste has begun.
@@ -157,7 +158,7 @@ func TestIdlePromptDoesNotGiveWayInTheMiddleOfAPaste(t *testing.T) {
 	for range 50 {
 		before, redraws := checks.Load(), footers.Load()
 		changed <- struct{}{}
-		waitFor(t, "the redraw", func() bool { return footers.Load() > redraws })
+		testutil.WaitFor(t, "the redraw", func() bool { return footers.Load() > redraws })
 		if checks.Load() == before {
 			inPaste = true
 			break
@@ -185,7 +186,7 @@ func TestIdlePromptDoesNotGiveWayInTheMiddleOfAPaste(t *testing.T) {
 }
 
 func attachTestSetup(t *testing.T) (*echoRunner, *config, *agentHost, *subagent.Agent) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	resetTurnQueue(t)
 	saved := currentKeyCapture()
 	setActiveKeyCapture(&keyCapture{})
@@ -193,6 +194,6 @@ func attachTestSetup(t *testing.T) (*echoRunner, *config, *agentHost, *subagent.
 	runner := &echoRunner{}
 	cfg, h := uiTestHost(t, runner.run)
 	a := spawnTest(t, h, "helper", "first")
-	waitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
+	testutil.WaitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
 	return runner, cfg, h, a
 }

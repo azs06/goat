@@ -6,9 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"image"
-	"image/color"
-	"image/png"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,54 +15,25 @@ import (
 
 	"github.com/azs06/goat/internal/images"
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
 )
-
-func writeTestPNG(t *testing.T, path string, width, height int) []byte {
-	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, width, height))
-	for i := range img.Pix {
-		img.Pix[i] = byte(i)
-	}
-	img.Set(0, 0, color.RGBA{255, 0, 0, 255})
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		t.Fatal(err)
-	}
-	if path != "" {
-		if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return buf.Bytes()
-}
-
-// lastUserBlocks returns the content blocks of a request's last message.
-func lastUserBlocks(t *testing.T, req recordedRequest) []map[string]any {
-	t.Helper()
-	messages := messagesOf(t, req)
-	var blocks []map[string]any
-	for _, block := range messages[len(messages)-1].(map[string]any)["content"].([]any) {
-		blocks = append(blocks, block.(map[string]any))
-	}
-	return blocks
-}
 
 func TestViewImageSendsTheImageInsideTheToolResult(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	original := writeTestPNG(t, filepath.Join(workDir, "shot.png"), 40, 30)
+	original := testutil.WritePNG(t, filepath.Join(workDir, "shot.png"), 40, 30)
 
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").toolUse("toolu_1", "view_image", `{"path":"shot.png"}`).stop("tool_use", ""),
-		newSSE("msg_2").text("A red corner.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").ToolUse("toolu_1", "view_image", `{"path":"shot.png"}`).Stop("tool_use", ""),
+		testutil.NewSSE("msg_2").Text("A red corner.").Stop("end_turn", ""),
 	)
-	conv, err := sendPromptStream(context.Background(), fake.provider(true), "what is in shot.png?", conversationState{}, turnOptions{model: "claude-opus-5-5", vision: true})
+	conv, err := sendPromptStream(context.Background(), fake.Provider(true), "what is in shot.png?", conversationState{}, turnOptions{model: "claude-opus-5-5", vision: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	blocks := lastUserBlocks(t, fake.request(1))
+	blocks := testutil.LastUserBlocks(t, fake.Request(1))
 	if blocks[0]["type"] != "tool_result" {
 		t.Fatalf("blocks: %v", blocks)
 	}
@@ -108,18 +76,18 @@ func TestViewImageSendsTheImageInsideTheToolResult(t *testing.T) {
 func TestDeepSeekGetsToolImagesAfterTheResults(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	writeTestPNG(t, filepath.Join(workDir, "shot.png"), 8, 8)
+	testutil.WritePNG(t, filepath.Join(workDir, "shot.png"), 8, 8)
 
-	fake := newFakeAnthropic(t,
-		deepSeekThinking(newSSE("ds_1"), "Look at it.").toolUse("call_1", "view_image", `{"path":"shot.png"}`).stop("tool_use", ""),
-		newSSE("ds_2").text("Noise.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		deepSeekThinking(testutil.NewSSE("ds_1"), "Look at it.").ToolUse("call_1", "view_image", `{"path":"shot.png"}`).Stop("tool_use", ""),
+		testutil.NewSSE("ds_2").Text("Noise.").Stop("end_turn", ""),
 	)
-	fake.deepseekModels = deepSeekModelList
-	if _, err := sendPromptStream(context.Background(), newDeepSeekTestProvider(fake), "look", conversationState{}, turnOptions{model: "deepseek-flash", vision: true}); err != nil {
+	fake.DeepSeekModels = testutil.DeepSeekModels
+	if _, err := sendPromptStream(context.Background(), testutil.NewDeepSeek(fake), "look", conversationState{}, turnOptions{model: "deepseek-flash", vision: true}); err != nil {
 		t.Fatal(err)
 	}
 	var types []string
-	for _, block := range lastUserBlocks(t, fake.request(fake.requestCount()-1)) {
+	for _, block := range testutil.LastUserBlocks(t, fake.Request(fake.RequestCount()-1)) {
 		types = append(types, block["type"].(string))
 		if block["type"] == "tool_result" {
 			if content, _ := block["content"].([]any); len(content) != 1 {
@@ -135,41 +103,41 @@ func TestDeepSeekGetsToolImagesAfterTheResults(t *testing.T) {
 func TestViewImageWithoutVisionTellsTheModel(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	writeTestPNG(t, filepath.Join(workDir, "shot.png"), 8, 8)
+	testutil.WritePNG(t, filepath.Join(workDir, "shot.png"), 8, 8)
 
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").toolUse("toolu_1", "view_image", `{"path":"shot.png"}`).stop("tool_use", ""),
-		newSSE("msg_2").text("I cannot see it.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").ToolUse("toolu_1", "view_image", `{"path":"shot.png"}`).Stop("tool_use", ""),
+		testutil.NewSSE("msg_2").Text("I cannot see it.").Stop("end_turn", ""),
 	)
-	if _, err := sendPromptStream(context.Background(), fake.provider(true), "look", conversationState{}, turnOptions{model: "claude-opus-5-5"}); err != nil {
+	if _, err := sendPromptStream(context.Background(), fake.Provider(true), "look", conversationState{}, turnOptions{model: "claude-opus-5-5"}); err != nil {
 		t.Fatal(err)
 	}
-	result := lastUserBlocks(t, fake.request(1))[0]
-	if result["is_error"] != true || !strings.Contains(fake.request(1).raw, "cannot see images") || strings.Contains(fake.request(1).raw, `"type":"image"`) {
-		t.Errorf("got %s", fake.request(1).raw)
+	result := testutil.LastUserBlocks(t, fake.Request(1))[0]
+	if result["is_error"] != true || !strings.Contains(fake.Request(1).Raw, "cannot see images") || strings.Contains(fake.Request(1).Raw, `"type":"image"`) {
+		t.Errorf("got %s", fake.Request(1).Raw)
 	}
 }
 
 func TestPromptImagesGoWithTheMessage(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	fake := newFakeAnthropic(t, newSSE("msg_1").text("A gradient.").stop("end_turn", ""))
-	cfg := seamConfig(t, fake.provider(true))
+	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("A gradient.").Stop("end_turn", ""))
+	cfg := seamConfig(t, fake.Provider(true))
 	sessionSaver = func(string, savedSession) error { return nil }
 	t.Cleanup(func() { sessionSaver = writeSessionFile })
 
-	label, err := attachImage(cfg, writeTestPNG(t, "", 10, 10), false)
+	label, err := attachImage(cfg, testutil.WritePNG(t, "", 10, 10), false)
 	if err != nil || label != "[image 1]" {
 		t.Fatalf("got %q %v", label, err)
 	}
-	unused, _ := attachImage(cfg, writeTestPNG(t, "", 12, 12), false)
-	captureStdout(t, func() {
+	unused, _ := attachImage(cfg, testutil.WritePNG(t, "", 12, 12), false)
+	testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "what is "+label+"?"); err != nil {
 			t.Fatal(err)
 		}
 	})
 	var types []string
-	for _, block := range lastUserBlocks(t, fake.request(0)) {
+	for _, block := range testutil.LastUserBlocks(t, fake.Request(0)) {
 		types = append(types, block["type"].(string))
 	}
 	if strings.Join(types, " ") != "text image" {
@@ -183,7 +151,7 @@ func TestPromptImagesGoWithTheMessage(t *testing.T) {
 func TestAttachImageNeedsAModelThatSees(t *testing.T) {
 	cfg := seamConfig(t, nil)
 	cfg.model = provider.Model{Provider: provider.DeepSeek, ID: "deepseek-v4-pro"}
-	if _, err := attachImage(cfg, writeTestPNG(t, "", 4, 4), false); err == nil || !strings.Contains(err.Error(), "cannot see images") {
+	if _, err := attachImage(cfg, testutil.WritePNG(t, "", 4, 4), false); err == nil || !strings.Contains(err.Error(), "cannot see images") {
 		t.Errorf("got %v", err)
 	}
 	cfg.model = provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}
@@ -211,7 +179,7 @@ func TestPastedImagePath(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "My Shots")
 	os.MkdirAll(dir, 0o755)
 	path := filepath.Join(dir, "shot (1).png")
-	writeTestPNG(t, path, 4, 4)
+	testutil.WritePNG(t, path, 4, 4)
 	os.WriteFile(filepath.Join(dir, "fake.png"), []byte("text"), 0o644)
 
 	accepted := []string{path, "'" + path + "'", `"` + path + `"`, "file://" + path, "  " + path + "\t"}
@@ -304,10 +272,10 @@ func TestCompactionCountsImages(t *testing.T) {
 func TestStoreImageKeepsItInState(t *testing.T) {
 	chdirForTest(t, t.TempDir())
 	cfg := &config{model: provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}}
-	if _, err := attachImage(cfg, writeTestPNG(t, "", 4, 4), true); err != nil {
+	if _, err := attachImage(cfg, testutil.WritePNG(t, "", 4, 4), true); err != nil {
 		t.Fatal(err)
 	}
-	root := statePath(t, "images")
+	root := testutil.StatePath(t, "images")
 	if !strings.HasPrefix(cfg.promptImages[0].image.Path, root) {
 		t.Errorf("stored at %s, want under %s", cfg.promptImages[0].image.Path, root)
 	}
@@ -319,7 +287,7 @@ func TestStoreImageKeepsItInState(t *testing.T) {
 func TestImageRefsInAToolCallAreNeverRead(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	writeTestPNG(t, filepath.Join(workDir, "shot.png"), 4, 4)
+	testutil.WritePNG(t, filepath.Join(workDir, "shot.png"), 4, 4)
 	secretPath := filepath.Join(t.TempDir(), "auth.json")
 	secret := []byte(`{"anthropic":{"key":"sk-TOP-SECRET"}}`)
 	if err := os.WriteFile(secretPath, secret, 0o600); err != nil {
@@ -330,15 +298,15 @@ func TestImageRefsInAToolCallAreNeverRead(t *testing.T) {
 		"source": map[string]any{"type": "base64", "media_type": "image/png", "data": "goat-image:image/png;" + secretPath},
 	}})
 
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").toolUse("toolu_1", "view_image", `{"path":"shot.png"}`).toolUse("toolu_2", "read_dir", string(smuggled)).stop("tool_use", ""),
-		newSSE("msg_2").text("Done.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").ToolUse("toolu_1", "view_image", `{"path":"shot.png"}`).ToolUse("toolu_2", "read_dir", string(smuggled)).Stop("tool_use", ""),
+		testutil.NewSSE("msg_2").Text("Done.").Stop("end_turn", ""),
 	)
-	if _, err := sendPromptStream(context.Background(), fake.provider(true), "look", conversationState{}, turnOptions{model: "claude-opus-5-5", vision: true}); err != nil {
+	if _, err := sendPromptStream(context.Background(), fake.Provider(true), "look", conversationState{}, turnOptions{model: "claude-opus-5-5", vision: true}); err != nil {
 		t.Fatal(err)
 	}
 
-	raw := fake.request(1).raw
+	raw := fake.Request(1).Raw
 	if strings.Contains(raw, base64.StdEncoding.EncodeToString(secret)) || strings.Contains(raw, "TOP-SECRET") {
 		t.Fatalf("the file named in the tool call was sent: %s", raw)
 	}
@@ -346,7 +314,7 @@ func TestImageRefsInAToolCallAreNeverRead(t *testing.T) {
 		t.Errorf("the tool call should be sent as the model wrote it: %s", raw)
 	}
 	// The real image in the tool result is still sent.
-	content := lastUserBlocks(t, fake.request(1))[0]["content"].([]any)
+	content := testutil.LastUserBlocks(t, fake.Request(1))[0]["content"].([]any)
 	if source := content[len(content)-1].(map[string]any)["source"].(map[string]any); strings.HasPrefix(source["data"].(string), "goat-image:") {
 		t.Errorf("the tool result's image was not filled in: %v", source)
 	}
@@ -358,24 +326,24 @@ func TestImageRefsInAToolCallAreNeverRead(t *testing.T) {
 func TestRecoveryCarriesTheToolImages(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	writeTestPNG(t, filepath.Join(workDir, "shot.png"), 4, 4)
-	pasted, err := tools.StoreImage(mustPrepare(t, writeTestPNG(t, filepath.Join(t.TempDir(), "pasted.png"), 6, 6)))
+	testutil.WritePNG(t, filepath.Join(workDir, "shot.png"), 4, 4)
+	pasted, err := tools.StoreImage(mustPrepare(t, testutil.WritePNG(t, filepath.Join(t.TempDir(), "pasted.png"), 6, 6)))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	toolRound := &provider.Response{ID: "r1", Stop: provider.StopToolUse, ToolCalls: []provider.ToolCall{{ID: "t1", Name: "view_image", Arguments: `{"path":"shot.png"}`}}, Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}}
 	done := &provider.Response{ID: "end", Stop: provider.StopEndTurn, Text: "done", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}}
-	p := &fakeProvider{name: provider.Anthropic, summary: "s", responses: []*provider.Response{toolRound, done}, sendErrs: []error{nil, errors.New("prompt is too long")}}
+	p := &testutil.FakeProvider{ProviderName: provider.Anthropic, Summary: "s", Responses: []*provider.Response{toolRound, done}, SendErrs: []error{nil, errors.New("prompt is too long")}}
 	cfg := newModelTestConfig(t, provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}, p)
 
 	if err := runPromptWithImages(context.Background(), cfg, "compare these", []provider.Image{pasted}); err != nil {
 		t.Fatal(err)
 	}
-	if first := p.requests[0]; len(first.UserImages) != 1 || first.UserImages[0] != pasted {
+	if first := p.Requests[0]; len(first.UserImages) != 1 || first.UserImages[0] != pasted {
 		t.Fatalf("the first request should carry the pasted image: %+v", first.UserImages)
 	}
-	retry := p.requests[len(p.requests)-1]
+	retry := p.Requests[len(p.Requests)-1]
 	if !strings.Contains(retry.UserText, "Result of view_image") || len(retry.UserImages) != 1 || retry.UserImages[0] == pasted || !strings.Contains(retry.UserImages[0].Path, string(filepath.Separator)+"images"+string(filepath.Separator)) {
 		t.Fatalf("the retry should carry the screenshot, not the pasted image again: %q %+v", retry.UserText, retry.UserImages)
 	}
@@ -395,20 +363,20 @@ func mustPrepare(t *testing.T, data []byte) images.Prepared {
 func TestFailedScriptKeepsItsImages(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	writeTestPNG(t, filepath.Join(workDir, "shot.png"), 4, 4)
+	testutil.WritePNG(t, filepath.Join(workDir, "shot.png"), 4, 4)
 	script := `async () => {
   await goat.view_image({ path: "shot.png" });
   throw new Error("boom");
 }`
 	input, _ := json.Marshal(map[string]string{"code": script})
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").toolUse("toolu_1", "run_code", string(input)).stop("tool_use", ""),
-		newSSE("msg_2").text("It failed.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").ToolUse("toolu_1", "run_code", string(input)).Stop("tool_use", ""),
+		testutil.NewSSE("msg_2").Text("It failed.").Stop("end_turn", ""),
 	)
-	if _, err := sendPromptStream(context.Background(), fake.provider(true), "look", conversationState{}, turnOptions{model: "claude-opus-5-5", codeMode: true, vision: true}); err != nil {
+	if _, err := sendPromptStream(context.Background(), fake.Provider(true), "look", conversationState{}, turnOptions{model: "claude-opus-5-5", codeMode: true, vision: true}); err != nil {
 		t.Fatal(err)
 	}
-	result := lastUserBlocks(t, fake.request(1))[0]
+	result := testutil.LastUserBlocks(t, fake.Request(1))[0]
 	content, _ := result["content"].([]any)
 	if result["is_error"] != true || len(content) != 2 || content[1].(map[string]any)["type"] != "image" {
 		t.Fatalf("expected the error with the image: %v", result)
@@ -421,15 +389,15 @@ func TestFailedScriptKeepsItsImages(t *testing.T) {
 func TestImagesGoAsNotesAfterSwitchingToAModelThatCannotSee(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	writeTestPNG(t, filepath.Join(workDir, "shot.png"), 8, 8)
+	testutil.WritePNG(t, filepath.Join(workDir, "shot.png"), 8, 8)
 
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").toolUse("toolu_1", "view_image", `{"path":"shot.png"}`).stop("tool_use", ""),
-		newSSE("msg_2").text("Noise.").stop("end_turn", ""),
-		newSSE("msg_3").text("Still here.").stop("end_turn", ""),
-		newSSE("msg_4").text("Noise again.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").ToolUse("toolu_1", "view_image", `{"path":"shot.png"}`).Stop("tool_use", ""),
+		testutil.NewSSE("msg_2").Text("Noise.").Stop("end_turn", ""),
+		testutil.NewSSE("msg_3").Text("Still here.").Stop("end_turn", ""),
+		testutil.NewSSE("msg_4").Text("Noise again.").Stop("end_turn", ""),
 	)
-	p := fake.provider(true)
+	p := fake.Provider(true)
 	conv, err := sendPromptStream(context.Background(), p, "look", conversationState{}, turnOptions{model: "claude-opus-5-5", vision: true})
 	if err != nil {
 		t.Fatal(err)
@@ -441,7 +409,7 @@ func TestImagesGoAsNotesAfterSwitchingToAModelThatCannotSee(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	textOnly := fake.request(2).raw
+	textOnly := fake.Request(2).Raw
 	if strings.Contains(textOnly, `"type":"image"`) || !strings.Contains(textOnly, "the current model cannot see images") {
 		t.Error("a model that cannot see was sent the image, or no note in its place")
 	}
@@ -453,7 +421,7 @@ func TestImagesGoAsNotesAfterSwitchingToAModelThatCannotSee(t *testing.T) {
 	if _, err := sendPromptStream(context.Background(), p, "again", conv, turnOptions{model: "claude-opus-5-5", vision: true}); err != nil {
 		t.Fatal(err)
 	}
-	if again := fake.request(3).raw; !strings.Contains(again, `"type":"image"`) || strings.Contains(again, "the current model cannot see images") {
+	if again := fake.Request(3).Raw; !strings.Contains(again, `"type":"image"`) || strings.Contains(again, "the current model cannot see images") {
 		t.Error("a model that sees should get the image back")
 	}
 }
@@ -463,24 +431,24 @@ func TestImagesGoAsNotesAfterSwitchingToAModelThatCannotSee(t *testing.T) {
 func TestOwedImagesSurviveAModelThatCannotSee(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	writeTestPNG(t, filepath.Join(workDir, "shot.png"), 8, 8)
+	testutil.WritePNG(t, filepath.Join(workDir, "shot.png"), 8, 8)
 
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").toolUse("toolu_1", "view_image", `{"path":"shot.png"}`).stop("tool_use", ""),
-		newSSE("msg_2").text("Noted.").stop("end_turn", ""),
-		newSSE("msg_3").text("I see it.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").ToolUse("toolu_1", "view_image", `{"path":"shot.png"}`).Stop("tool_use", ""),
+		testutil.NewSSE("msg_2").Text("Noted.").Stop("end_turn", ""),
+		testutil.NewSSE("msg_3").Text("I see it.").Stop("end_turn", ""),
 	)
 	// The request after the tool ran fails, and so does the text-only model's first try,
 	// leaving the view_image result owed both times.
 	calls := 0
-	fake.reject = func(map[string]any) (int, string, bool) {
+	fake.Reject = func(map[string]any) (int, string, bool) {
 		calls++
 		if calls == 2 || calls == 3 {
 			return http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"try again later"}}`, true
 		}
 		return 0, "", false
 	}
-	p := fake.provider(true)
+	p := fake.Provider(true)
 	conv, err := sendPromptStream(context.Background(), p, "look", conversationState{}, turnOptions{model: "claude-opus-5-5", vision: true})
 	if err == nil || len(resultImages(conv.pendingToolResults)) != 1 {
 		t.Fatalf("expected the image result to be owed: %v %+v", err, conv.pendingToolResults)
@@ -493,7 +461,7 @@ func TestOwedImagesSurviveAModelThatCannotSee(t *testing.T) {
 	if len(resultImages(conv.pendingToolResults)) != 1 {
 		t.Fatal("a failed request to a model that cannot see dropped the owed image")
 	}
-	if sent := fake.request(2).raw; strings.Contains(sent, `"type":"image"`) || !strings.Contains(sent, "the current model cannot see images") {
+	if sent := fake.Request(2).Raw; strings.Contains(sent, `"type":"image"`) || !strings.Contains(sent, "the current model cannot see images") {
 		t.Errorf("a model that cannot see was sent the image, or no note: %s", sent)
 	}
 
@@ -501,7 +469,7 @@ func TestOwedImagesSurviveAModelThatCannotSee(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sent := fake.request(3).raw; strings.Contains(sent, `"type":"image"`) {
+	if sent := fake.Request(3).Raw; strings.Contains(sent, `"type":"image"`) {
 		t.Errorf("a model that cannot see was sent the image: %s", sent)
 	}
 	if provider.CountImageRefs(conv.conversation) != 1 {
@@ -511,7 +479,7 @@ func TestOwedImagesSurviveAModelThatCannotSee(t *testing.T) {
 	if _, err := sendPromptStream(context.Background(), p, "again", conv, turnOptions{model: "claude-opus-5-5", vision: true}); err != nil {
 		t.Fatal(err)
 	}
-	if again := fake.request(4).raw; !strings.Contains(again, `"type":"image"`) {
+	if again := fake.Request(4).Raw; !strings.Contains(again, `"type":"image"`) {
 		t.Error("back on a model that sees, the owed image should go again")
 	}
 }
@@ -520,11 +488,11 @@ func TestOwedImagesSurviveAModelThatCannotSee(t *testing.T) {
 // conversation is compacted instead of failing the same way on every request.
 func TestRequestTooLargeIsTreatedAsContextExceeded(t *testing.T) {
 	chdirForTest(t, t.TempDir())
-	fake := newFakeAnthropic(t)
-	fake.reject = func(map[string]any) (int, string, bool) {
+	fake := testutil.NewFakeAnthropic(t)
+	fake.Reject = func(map[string]any) (int, string, bool) {
 		return http.StatusRequestEntityTooLarge, `{"type":"error","error":{"type":"request_too_large","message":"Request exceeds the maximum allowed number of bytes."}}`, true
 	}
-	_, err := sendPromptStream(context.Background(), fake.provider(true), "look", conversationState{}, turnOptions{model: "claude-opus-5-5", vision: true})
+	_, err := sendPromptStream(context.Background(), fake.Provider(true), "look", conversationState{}, turnOptions{model: "claude-opus-5-5", vision: true})
 	if !errors.Is(err, errContextExceeded) {
 		t.Fatalf("got %v", err)
 	}

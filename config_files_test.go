@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 // configTest gives a test an empty config directory and clears the credentials, the
@@ -19,12 +20,6 @@ import (
 // directory.
 func configTest(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	for _, name := range append([]string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DEEPSEEK_API_KEY", "GOAT_THEME", "GOAT_AUTO_APPROVE_BASH", "GOAT_CODEMODE", "GOAT_AUTO_COMPACT_TOKENS", "GOAT_ANTHROPIC_FALLBACKS", "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"}, provider.PresetKeyVars()...) {
-		t.Setenv(name, "")
-		t.Setenv(name+"_COMMAND", "")
-	}
 	saved := struct {
 		sources                map[string]string
 		commands, origins      map[string]string
@@ -33,23 +28,11 @@ func configTest(t *testing.T) string {
 	}{envSources, authCommands, authOrigins, authSettled, configStartup.model, configStartup.effort}
 	envSources, authCommands, authOrigins, authSettled = map[string]string{}, map[string]string{}, map[string]string{}, map[string]bool{}
 	configStartup.model, configStartup.effort = "", ""
-	provider.ClearStoredKeys()
-	provider.ResetEntries()
 	t.Cleanup(func() {
 		envSources, authCommands, authOrigins, authSettled = saved.sources, saved.commands, saved.origins, saved.settled
 		configStartup.model, configStartup.effort = saved.startupModel, saved.startupE
-		provider.ClearStoredKeys()
-		provider.ResetEntries()
 	})
-	os.MkdirAll(filepath.Join(dir, "goat"), 0o700)
-	return filepath.Join(dir, "goat")
-}
-
-func writeConfigFile(t *testing.T, dir, name, content string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	return testutil.ConfigHome(t)
 }
 
 // loadAll runs the loaders in startup order.
@@ -79,7 +62,7 @@ func loadAll(t *testing.T) []string {
 
 func TestAuthFileKeysStayOutOfTheEnvironment(t *testing.T) {
 	dir := configTest(t)
-	writeConfigFile(t, dir, "auth.json", `{"openai": {"key": "sk-from-auth"}, "deepseek": "ds-from-auth", "anthropic": {"auth_token": "tok-from-auth"}}`)
+	testutil.WriteFile(t, dir, "auth.json", `{"openai": {"key": "sk-from-auth"}, "deepseek": "ds-from-auth", "anthropic": {"auth_token": "tok-from-auth"}}`)
 	if warnings := loadAll(t); len(warnings) != 0 {
 		t.Fatal(warnings)
 	}
@@ -105,7 +88,7 @@ func TestKeyPrecedenceShellThenAuthThenGlobalEnv(t *testing.T) {
 	t.Run("a shell key beats auth.json", func(t *testing.T) {
 		dir := configTest(t)
 		t.Setenv("OPENAI_API_KEY", "sk-shell")
-		writeConfigFile(t, dir, "auth.json", `{"openai": {"key": "sk-auth"}}`)
+		testutil.WriteFile(t, dir, "auth.json", `{"openai": {"key": "sk-auth"}}`)
 		loadAll(t)
 		if source, value, _ := provider.Credential(provider.OpenAI); source != "OPENAI_API_KEY" || value != "sk-shell" {
 			t.Fatalf("got %s=%s", source, value)
@@ -115,7 +98,7 @@ func TestKeyPrecedenceShellThenAuthThenGlobalEnv(t *testing.T) {
 		keyCommandsTest(t)
 		dir := configTest(t)
 		t.Setenv("OPENAI_API_KEY_COMMAND", "echo sk-shell-command")
-		writeConfigFile(t, dir, "auth.json", `{"openai": {"key": "sk-auth"}}`)
+		testutil.WriteFile(t, dir, "auth.json", `{"openai": {"key": "sk-auth"}}`)
 		loadAll(t)
 		if _, value, _ := provider.Credential(provider.OpenAI); value != "sk-shell-command" {
 			t.Fatalf("got %s", value)
@@ -123,8 +106,8 @@ func TestKeyPrecedenceShellThenAuthThenGlobalEnv(t *testing.T) {
 	})
 	t.Run("auth.json beats the global .env", func(t *testing.T) {
 		dir := configTest(t)
-		writeConfigFile(t, dir, "auth.json", `{"openai": {"key": "sk-auth"}}`)
-		writeConfigFile(t, dir, ".env", "OPENAI_API_KEY=sk-env\nOPENAI_API_KEY_COMMAND=echo sk-env-command\n")
+		testutil.WriteFile(t, dir, "auth.json", `{"openai": {"key": "sk-auth"}}`)
+		testutil.WriteFile(t, dir, ".env", "OPENAI_API_KEY=sk-env\nOPENAI_API_KEY_COMMAND=echo sk-env-command\n")
 		loadAll(t)
 		if source, value, _ := provider.Credential(provider.OpenAI); source != provider.StoredSource || value != "sk-auth" || os.Getenv("OPENAI_API_KEY") != "" {
 			t.Fatalf("got %s=%s", source, value)
@@ -133,8 +116,8 @@ func TestKeyPrecedenceShellThenAuthThenGlobalEnv(t *testing.T) {
 	t.Run("an auth.json key command beats a key in the global .env", func(t *testing.T) {
 		keyCommandsTest(t)
 		dir := configTest(t)
-		writeConfigFile(t, dir, "auth.json", `{"openai": {"key_command": "printf 'sk-auth-command\\n'"}}`)
-		writeConfigFile(t, dir, ".env", "OPENAI_API_KEY=sk-env\n")
+		testutil.WriteFile(t, dir, "auth.json", `{"openai": {"key_command": "printf 'sk-auth-command\\n'"}}`)
+		testutil.WriteFile(t, dir, ".env", "OPENAI_API_KEY=sk-env\n")
 		if warnings := loadAll(t); len(warnings) != 0 {
 			t.Fatal(warnings)
 		}
@@ -147,7 +130,7 @@ func TestKeyPrecedenceShellThenAuthThenGlobalEnv(t *testing.T) {
 	})
 	t.Run("the global .env still works alone", func(t *testing.T) {
 		dir := configTest(t)
-		writeConfigFile(t, dir, ".env", "OPENAI_API_KEY=sk-env\n")
+		testutil.WriteFile(t, dir, ".env", "OPENAI_API_KEY=sk-env\n")
 		loadAll(t)
 		if source, value, _ := provider.Credential(provider.OpenAI); source != "OPENAI_API_KEY" || value != "sk-env" {
 			t.Fatalf("got %s=%s", source, value)
@@ -158,8 +141,8 @@ func TestKeyPrecedenceShellThenAuthThenGlobalEnv(t *testing.T) {
 func TestConfigFileSettingsSitBetweenTheShellAndGlobalEnv(t *testing.T) {
 	dir := configTest(t)
 	t.Setenv("GOAT_CODEMODE", "false")
-	writeConfigFile(t, dir, "config.json", `{"theme": "one-dark", "code_mode": true, "auto_approve_bash": false, "auto_compact_tokens": 50000, "anthropic_fallbacks": false, "base_urls": {"anthropic": "https://proxy.example"}}`)
-	writeConfigFile(t, dir, ".env", "GOAT_THEME=default\nGOAT_AUTO_COMPACT_TOKENS=1\n")
+	testutil.WriteFile(t, dir, "config.json", `{"theme": "one-dark", "code_mode": true, "auto_approve_bash": false, "auto_compact_tokens": 50000, "anthropic_fallbacks": false, "base_urls": {"anthropic": "https://proxy.example"}}`)
+	testutil.WriteFile(t, dir, ".env", "GOAT_THEME=default\nGOAT_AUTO_COMPACT_TOKENS=1\n")
 	loadAll(t)
 	for name, want := range map[string]string{
 		"GOAT_THEME":               "one-dark",
@@ -216,7 +199,7 @@ func TestConfigFileErrorsNameTheLineAndNeverAKey(t *testing.T) {
 		{"{\"theme\": sk-SECRET}", "line 1: not valid JSON"},
 	} {
 		dir := configTest(t)
-		writeConfigFile(t, dir, "config.json", test.content)
+		testutil.WriteFile(t, dir, "config.json", test.content)
 		_, _, err := loadConfigFile()
 		if err == nil || !strings.Contains(err.Error(), test.want) || !strings.Contains(err.Error(), "config.json: ") {
 			t.Errorf("%s: expected %q, got %v", test.content, test.want, err)
@@ -236,7 +219,7 @@ func TestAuthFileErrorsNeverQuoteIt(t *testing.T) {
 		{"{\n\"openai\": {\"key\": sk-SECRET}}", "line 2: not valid JSON"},
 	} {
 		dir := configTest(t)
-		writeConfigFile(t, dir, "auth.json", test.content)
+		testutil.WriteFile(t, dir, "auth.json", test.content)
 		_, err := loadAuthFile()
 		if err == nil || !strings.Contains(err.Error(), test.want) || !strings.Contains(err.Error(), "auth.json: ") {
 			t.Errorf("%s: expected %q, got %v", test.content, test.want, err)
@@ -248,7 +231,7 @@ func TestAuthFileErrorsNeverQuoteIt(t *testing.T) {
 
 func TestAuthFileWarnsAboutUnknownProvidersAndOpenPermissions(t *testing.T) {
 	dir := configTest(t)
-	writeConfigFile(t, dir, "auth.json", `{"gone": {"key": "x"}, "sk-SECRET-pasted": "y"}`)
+	testutil.WriteFile(t, dir, "auth.json", `{"gone": {"key": "x"}, "sk-SECRET-pasted": "y"}`)
 	os.Chmod(filepath.Join(dir, "auth.json"), 0o644)
 	warnings, err := loadAuthFile()
 	if err != nil {
@@ -263,8 +246,8 @@ func TestAuthFileWarnsAboutUnknownProvidersAndOpenPermissions(t *testing.T) {
 
 func TestAuthFileGivesAnEntryItsKey(t *testing.T) {
 	dir := configTest(t)
-	writeConfigFile(t, dir, "config.json", `{"providers": {"router": {"api": "openai", "base_url": "https://router.example/v1"}}}`)
-	writeConfigFile(t, dir, "auth.json", `{"router": {"key": "rk-auth"}}`)
+	testutil.WriteFile(t, dir, "config.json", `{"providers": {"router": {"api": "openai", "base_url": "https://router.example/v1"}}}`)
+	testutil.WriteFile(t, dir, "auth.json", `{"router": {"key": "rk-auth"}}`)
 	loadAll(t)
 	if source, value, _ := provider.Credential("router"); source != provider.StoredSource || value != "rk-auth" {
 		t.Fatalf("got %s=%s", source, value)
@@ -273,8 +256,8 @@ func TestAuthFileGivesAnEntryItsKey(t *testing.T) {
 
 func TestProvidersMayNotBeDefinedInBothFiles(t *testing.T) {
 	dir := configTest(t)
-	writeConfigFile(t, dir, "config.json", `{"providers": {"local": {"api": "openai", "base_url": "http://localhost:1/v1"}}}`)
-	writeConfigFile(t, dir, "providers.json", `{"local": {"api": "openai", "base_url": "http://localhost:2/v1"}}`)
+	testutil.WriteFile(t, dir, "config.json", `{"providers": {"local": {"api": "openai", "base_url": "http://localhost:1/v1"}}}`)
+	testutil.WriteFile(t, dir, "providers.json", `{"local": {"api": "openai", "base_url": "http://localhost:2/v1"}}`)
 	entries, _, err := loadConfigFile()
 	if err != nil {
 		t.Fatal(err)
@@ -330,8 +313,8 @@ func TestAuthFileCommandBeatsAnEntrysOwnCommand(t *testing.T) {
 	keyCommandsTest(t)
 	dir := configTest(t)
 	marker := filepath.Join(t.TempDir(), "entry-ran")
-	writeConfigFile(t, dir, "config.json", `{"providers": {"proxy": {"api": "openai", "base_url": "https://p.example/v1", "key_command": "touch `+marker+`; echo entry-key"}}}`)
-	writeConfigFile(t, dir, "auth.json", `{"proxy": {"key_command": "echo auth-key"}}`)
+	testutil.WriteFile(t, dir, "config.json", `{"providers": {"proxy": {"api": "openai", "base_url": "https://p.example/v1", "key_command": "touch `+marker+`; echo entry-key"}}}`)
+	testutil.WriteFile(t, dir, "auth.json", `{"proxy": {"key_command": "echo auth-key"}}`)
 	loadAll(t)
 	if _, value, _ := provider.Credential("proxy"); value != "auth-key" {
 		t.Fatalf("got %q", value)
@@ -344,9 +327,9 @@ func TestAuthFileCommandBeatsAnEntrysOwnCommand(t *testing.T) {
 func TestAFailedAuthCommandLeavesTheProviderUnavailable(t *testing.T) {
 	keyCommandsTest(t)
 	dir := configTest(t)
-	writeConfigFile(t, dir, "config.json", `{"providers": {"router": {"api": "openai", "base_url": "https://r.example/v1", "models": ["m"]}}}`)
-	writeConfigFile(t, dir, "auth.json", `{"router": {"key_command": "exit 1"}, "openai": {"key_command": "exit 1"}}`)
-	writeConfigFile(t, dir, ".env", "OPENAI_API_KEY=sk-env\n")
+	testutil.WriteFile(t, dir, "config.json", `{"providers": {"router": {"api": "openai", "base_url": "https://r.example/v1", "models": ["m"]}}}`)
+	testutil.WriteFile(t, dir, "auth.json", `{"router": {"key_command": "exit 1"}, "openai": {"key_command": "exit 1"}}`)
+	testutil.WriteFile(t, dir, ".env", "OPENAI_API_KEY=sk-env\n")
 	if warnings := loadAll(t); len(warnings) != 2 {
 		t.Fatalf("expected a warning per failed command, got %q", warnings)
 	}
@@ -363,9 +346,9 @@ func TestAFailedAuthCommandLeavesTheProviderUnavailable(t *testing.T) {
 func TestEntriesSharingABuiltInKeyFollowAuthFile(t *testing.T) {
 	t.Run("the built-in's key in auth.json reaches the entry", func(t *testing.T) {
 		dir := configTest(t)
-		writeConfigFile(t, dir, "config.json", `{"providers": {"work": {"api": "openai", "base_url": "https://w.example/v1", "key_env": "OPENAI_API_KEY"}}}`)
-		writeConfigFile(t, dir, "auth.json", `{"openai": {"key": "sk-auth"}}`)
-		writeConfigFile(t, dir, ".env", "OPENAI_API_KEY=sk-env\n")
+		testutil.WriteFile(t, dir, "config.json", `{"providers": {"work": {"api": "openai", "base_url": "https://w.example/v1", "key_env": "OPENAI_API_KEY"}}}`)
+		testutil.WriteFile(t, dir, "auth.json", `{"openai": {"key": "sk-auth"}}`)
+		testutil.WriteFile(t, dir, ".env", "OPENAI_API_KEY=sk-env\n")
 		loadAll(t)
 		for _, name := range []string{provider.OpenAI, "work"} {
 			if _, value, _ := provider.Credential(name); value != "sk-auth" {
@@ -375,9 +358,9 @@ func TestEntriesSharingABuiltInKeyFollowAuthFile(t *testing.T) {
 	})
 	t.Run("the entry's key in auth.json leaves the built-in its .env key", func(t *testing.T) {
 		dir := configTest(t)
-		writeConfigFile(t, dir, "config.json", `{"providers": {"work": {"api": "openai", "base_url": "https://w.example/v1", "key_env": "OPENAI_API_KEY"}}}`)
-		writeConfigFile(t, dir, "auth.json", `{"work": {"key": "sk-work"}}`)
-		writeConfigFile(t, dir, ".env", "OPENAI_API_KEY=sk-env\n")
+		testutil.WriteFile(t, dir, "config.json", `{"providers": {"work": {"api": "openai", "base_url": "https://w.example/v1", "key_env": "OPENAI_API_KEY"}}}`)
+		testutil.WriteFile(t, dir, "auth.json", `{"work": {"key": "sk-work"}}`)
+		testutil.WriteFile(t, dir, ".env", "OPENAI_API_KEY=sk-env\n")
 		loadAll(t)
 		if _, value, _ := provider.Credential(provider.OpenAI); value != "sk-env" {
 			t.Errorf("openai: got %q", value)
@@ -390,7 +373,7 @@ func TestEntriesSharingABuiltInKeyFollowAuthFile(t *testing.T) {
 
 func TestEntryMessagesNameTheirFile(t *testing.T) {
 	dir := configTest(t)
-	writeConfigFile(t, dir, "config.json", `{"providers": {"broken": {"api": "openai", "base_url": "https://b.example/v1", "key_command": "exit 1"}}}`)
+	testutil.WriteFile(t, dir, "config.json", `{"providers": {"broken": {"api": "openai", "base_url": "https://b.example/v1", "key_command": "exit 1"}}}`)
 	keyCommandsTest(t)
 	loadAll(t)
 	if err := provider.Unavailable("broken"); err == nil || !strings.Contains(err.Error(), "key_command in config.json gave none") {
@@ -403,12 +386,12 @@ func TestEntryMessagesNameTheirFile(t *testing.T) {
 
 func TestJSONFilesMayBeEmptyAndRefuseNull(t *testing.T) {
 	dir := configTest(t)
-	writeConfigFile(t, dir, "config.json", "  \n")
-	writeConfigFile(t, dir, "auth.json", "")
+	testutil.WriteFile(t, dir, "config.json", "  \n")
+	testutil.WriteFile(t, dir, "auth.json", "")
 	if warnings := loadAll(t); len(warnings) != 0 {
 		t.Fatalf("got %q", warnings)
 	}
-	writeConfigFile(t, dir, "config.json", `{"auto_approve_bash": null}`)
+	testutil.WriteFile(t, dir, "config.json", `{"auto_approve_bash": null}`)
 	if _, _, err := loadConfigFile(); err == nil || !strings.Contains(err.Error(), "auto_approve_bash must be true or false") {
 		t.Fatalf("got %v", err)
 	}
@@ -420,7 +403,7 @@ func TestNestedConfigErrorsNameTheFilesLine(t *testing.T) {
 		{"{\n  \"providers\":\n  {\n    \"x\": {\"api\": \"openai\", \"base_url\": \"https://x.example\"},\n    \"x\": {\"api\": \"openai\", \"base_url\": \"https://y.example\"}\n  }\n}", `line 5: a name "x" appears twice`},
 	} {
 		dir := configTest(t)
-		writeConfigFile(t, dir, "config.json", test.content)
+		testutil.WriteFile(t, dir, "config.json", test.content)
 		if _, _, err := loadConfigFile(); err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("expected %q, got %v", test.want, err)
 		}

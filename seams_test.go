@@ -12,13 +12,14 @@ import (
 
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 func seamConfig(t *testing.T, p provider.Provider) *config {
 	t.Helper()
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 	return &config{
 		model:           provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"},
 		reasoningEffort: provider.EffortMedium,
@@ -28,15 +29,15 @@ func seamConfig(t *testing.T, p provider.Provider) *config {
 }
 
 func TestHandleInputRunsPromptsAndCommands(t *testing.T) {
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").text("Hello from the model.").stop("end_turn", ""),
-		newSSE("msg_2").text("Retried.").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").Text("Hello from the model.").Stop("end_turn", ""),
+		testutil.NewSSE("msg_2").Text("Retried.").Stop("end_turn", ""),
 	)
-	cfg := seamConfig(t, fake.provider(true))
+	cfg := seamConfig(t, fake.Provider(true))
 	sessionSaver = func(string, savedSession) error { return nil }
 	t.Cleanup(func() { sessionSaver = writeSessionFile })
 
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "say hello"); err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +53,7 @@ func TestHandleInputRunsPromptsAndCommands(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if !strings.Contains(fake.request(1).raw, "say hello") {
+	if !strings.Contains(fake.Request(1).Raw, "say hello") {
 		t.Error("expected /retry to send the last prompt again")
 	}
 	if err := handleInput(cfg, "/nosuchcommand"); err == nil {
@@ -63,7 +64,7 @@ func TestHandleInputRunsPromptsAndCommands(t *testing.T) {
 func TestSimpleCommands(t *testing.T) {
 	cfg := seamConfig(t, nil)
 	recordHistory(historyEntry{Type: "user", Content: "x"})
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		for _, run := range []func() error{
 			func() error { return commandHelp(context.Background(), cfg, nil) },
 			func() error { return commandTools(context.Background(), cfg, nil) },
@@ -107,7 +108,7 @@ func TestFooterParts(t *testing.T) {
 	if parts := strings.Join(footerParts(cfg), " | "); !strings.HasSuffix(parts, "auto-approve on | 75% cached | ? for shortcuts") {
 		t.Fatalf("expected the cache hit rate after auto-approve, got %q", parts)
 	}
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	if footer := style.StripANSI(renderFooter(footerParts(cfg), 40)); strings.Contains(footer, "…") || style.VisibleWidth(footer) >= 40 {
 		t.Fatalf("expected parts dropped to fit, got %q", footer)
 	}
@@ -115,12 +116,12 @@ func TestFooterParts(t *testing.T) {
 
 func TestSpinnerDrawsTheQueuedInput(t *testing.T) {
 	resetTurnQueue(t)
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	turnQueue.capturing = true
 	turnQueue.items = []string{"queued thing"}
 	turnQueue.editor.setText("typing")
 
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		startSpinner("Thinking")
 		time.Sleep(30 * time.Millisecond)
 		redrawSpinner()
@@ -141,7 +142,7 @@ func TestSpinnerDrawsTheQueuedInput(t *testing.T) {
 	// rule, footer. The cursor is left on the input line, two lines above the bottom,
 	// and erasing moves up from there.
 	setTurnFooter([]string{"FOOTER"})
-	out = captureStdout(t, func() {
+	out = testutil.CaptureStdout(t, func() {
 		startSpinner("Thinking")
 		time.Sleep(30 * time.Millisecond)
 		redrawSpinner()
@@ -154,11 +155,11 @@ func TestSpinnerDrawsTheQueuedInput(t *testing.T) {
 
 func TestPrintAboveSpinnerKeepsTheBlockUnderTheText(t *testing.T) {
 	resetTurnQueue(t)
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	turnQueue.capturing = true
 	setTurnFooter([]string{"FOOTER"})
 
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		printAboveSpinner("no spinner\n")
 		startSpinner("Thinking")
 		time.Sleep(30 * time.Millisecond)
@@ -174,20 +175,20 @@ func TestPrintAboveSpinnerKeepsTheBlockUnderTheText(t *testing.T) {
 }
 
 func TestRunPromptAsksTheApproverBeforeRunBash(t *testing.T) {
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").toolUse("toolu_1", "run_bash", `{"command":"touch ran.txt"}`).stop("tool_use", ""),
-		newSSE("msg_2").text("ok").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").ToolUse("toolu_1", "run_bash", `{"command":"touch ran.txt"}`).Stop("tool_use", ""),
+		testutil.NewSSE("msg_2").Text("ok").Stop("end_turn", ""),
 	)
-	cfg := seamConfig(t, fake.provider(true))
+	cfg := seamConfig(t, fake.Provider(true))
 	sessionSaver = func(string, savedSession) error { return nil }
 	t.Cleanup(func() { sessionSaver = writeSessionFile })
 
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		if err := runPrompt(context.Background(), cfg, "make a file"); err != nil {
 			t.Fatal(err)
 		}
 	})
-	result := messagesOf(t, fake.request(1))[2].(map[string]any)["content"].([]any)[0].(map[string]any)
+	result := testutil.MessagesOf(t, fake.Request(1))[2].(map[string]any)["content"].([]any)[0].(map[string]any)
 	if result["is_error"] != true || !strings.Contains(fmt.Sprint(result["content"]), "declined") {
 		t.Fatalf("expected the non-interactive approver to decline, got %v", result)
 	}
@@ -197,12 +198,12 @@ func TestRunPromptAsksTheApproverBeforeRunBash(t *testing.T) {
 }
 
 func TestModelAndEffortChangesRestateTheBannerRow(t *testing.T) {
-	cfg := seamConfig(t, newFakeAnthropic(t).provider(true))
+	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	sessionSaver = func(string, savedSession) error { return nil }
 	t.Cleanup(func() { sessionSaver = writeSessionFile })
 
-	withColor(t, true)
-	out := style.StripANSI(captureStdout(t, func() {
+	testutil.WithColor(t, true)
+	out := style.StripANSI(testutil.CaptureStdout(t, func() {
 		if err := commandEffort(context.Background(), cfg, []string{"high"}); err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +213,7 @@ func TestModelAndEffortChangesRestateTheBannerRow(t *testing.T) {
 	}
 
 	// /clear starts the new conversation under a banner with the current values.
-	out = style.StripANSI(captureStdout(t, func() {
+	out = style.StripANSI(testutil.CaptureStdout(t, func() {
 		if err := commandClear(context.Background(), cfg, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -222,8 +223,8 @@ func TestModelAndEffortChangesRestateTheBannerRow(t *testing.T) {
 	}
 
 	// Plain output names the change once and draws no banner.
-	withColor(t, false)
-	out = captureStdout(t, func() {
+	testutil.WithColor(t, false)
+	out = testutil.CaptureStdout(t, func() {
 		if err := commandEffort(context.Background(), cfg, []string{"low"}); err != nil {
 			t.Fatal(err)
 		}
@@ -238,7 +239,7 @@ func TestModelAndEffortChangesRestateTheBannerRow(t *testing.T) {
 
 func TestSpinnerStatusLineFitsANarrowTerminal(t *testing.T) {
 	resetTurnQueue(t)
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	s := &spinner{label: "Running " + strings.Repeat("a", 60), started: time.Now()}
 	if line, _, _ := strings.Cut(style.StripANSI(s.render()), "\n"); style.VisibleWidth(strings.TrimPrefix(line, "\r\x1b[2K")) >= terminalWidth() {
 		t.Fatalf("status line wider than the terminal: %q", line)

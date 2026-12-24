@@ -13,89 +13,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openai/openai-go/v3/responses"
-
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
+	"github.com/openai/openai-go/v3/responses"
 )
 
-// fakeProvider is a scripted Provider for tests that do not care about the wire format.
-type fakeProvider struct {
-	name      string
-	responses []*provider.Response
-	// sendErrs, when set, are returned by the first Send calls in order; a nil one lets
-	// that call take the next response.
-	sendErrs    []error
-	requests    []provider.Request
-	completeErr error
-	// completeFailures makes the first Complete calls fail with a retryable error.
-	completeFailures int
-	completeCalls    int
-	summary          string
-	seeded           []string
-	listed           []string
-}
-
-func (f *fakeProvider) Name() string { return f.name }
-
-func (f *fakeProvider) Send(ctx context.Context, req provider.Request, onText func(string)) (*provider.Response, bool, error) {
-	f.requests = append(f.requests, req)
-	if len(f.sendErrs) > 0 {
-		err := f.sendErrs[0]
-		f.sendErrs = f.sendErrs[1:]
-		if err != nil {
-			return nil, false, err
-		}
-	}
-	if len(f.responses) == 0 {
-		return nil, false, errors.New("no scripted response")
-	}
-	resp := f.responses[0]
-	f.responses = f.responses[1:]
-	return resp, false, nil
-}
-
-var errFakeBusy = errors.New("busy")
-
-func (f *fakeProvider) Complete(ctx context.Context, model, system, prompt string) (string, error) {
-	f.completeCalls++
-	if f.completeErr != nil {
-		return "", f.completeErr
-	}
-	if f.completeCalls <= f.completeFailures {
-		return "", errFakeBusy
-	}
-	return f.summary, nil
-}
-
-func (f *fakeProvider) Seed(ctx context.Context, model, summary string) (provider.Conversation, error) {
-	f.seeded = append(f.seeded, model)
-	return provider.Conversation{Provider: f.name, ResponseID: "seeded-" + model, Messages: []json.RawMessage{json.RawMessage(`{"seed":true}`)}}, nil
-}
-
-func (f *fakeProvider) RetryDelay(err error, attempt int) (time.Duration, bool) {
-	return 0, errors.Is(err, errFakeBusy)
-}
-
-func (f *fakeProvider) ListModels(ctx context.Context) ([]string, error) { return f.listed, nil }
-
-func setCredentials(t *testing.T, openAI, anthropic bool) {
-	t.Helper()
-	for _, name := range []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "DEEPSEEK_API_KEY", "GOAT_MODEL", "OPENAI_MODEL", "GOAT_EFFORT", "OPENAI_REASONING_EFFORT"} {
-		t.Setenv(name, "")
-	}
-	if openAI {
-		t.Setenv("OPENAI_API_KEY", "sk-test")
-	}
-	if anthropic {
-		t.Setenv("ANTHROPIC_API_KEY", "sk-ant-test")
-	}
-}
-
-func newModelTestConfig(t *testing.T, current provider.Model, providers ...*fakeProvider) *config {
+func newModelTestConfig(t *testing.T, current provider.Model, providers ...*testutil.FakeProvider) *config {
 	t.Helper()
 	cfg := &config{model: current, reasoningEffort: provider.EffortMedium, providers: map[string]provider.Provider{}}
 	for _, p := range providers {
-		cfg.providers[p.name] = p
+		cfg.providers[p.ProviderName] = p
 	}
 	return cfg
 }
@@ -103,9 +30,9 @@ func newModelTestConfig(t *testing.T, current provider.Model, providers ...*fake
 func TestSwitchModelRequiresTheProvidersAPIKey(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, false)
+	testutil.SetCredentials(t, true, false)
 
-	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &fakeProvider{name: provider.OpenAI})
+	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &testutil.FakeProvider{ProviderName: provider.OpenAI})
 	err := commandModel(context.Background(), cfg, []string{"claude-opus-5-5"})
 	if err == nil || !strings.Contains(err.Error(), "ANTHROPIC_API_KEY") {
 		t.Fatalf("expected the missing key to be named, got %v", err)
@@ -118,9 +45,9 @@ func TestSwitchModelRequiresTheProvidersAPIKey(t *testing.T) {
 func TestSwitchModelWithinAProviderKeepsTheConversation(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, false)
+	testutil.SetCredentials(t, true, false)
 
-	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &fakeProvider{name: provider.OpenAI})
+	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &testutil.FakeProvider{ProviderName: provider.OpenAI})
 	cfg.conversation = conversationState{conversation: provider.Conversation{Provider: provider.OpenAI, ResponseID: "resp-1"}, pendingToolResults: []provider.ToolResult{{CallID: "c1"}}}
 
 	if err := commandModel(context.Background(), cfg, []string{"openai:gpt-other"}); err != nil {
@@ -139,11 +66,11 @@ func TestSwitchModelWithinAProviderKeepsTheConversation(t *testing.T) {
 func TestSwitchModelAcrossProvidersCarriesASummary(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, true)
+	testutil.SetCredentials(t, true, true)
 	recordHistory(historyEntry{Type: "user", Content: "Refactor the parser."})
 
-	anthropicFake := &fakeProvider{name: provider.Anthropic, summary: "Goal: refactor the parser."}
-	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &fakeProvider{name: provider.OpenAI}, anthropicFake)
+	anthropicFake := &testutil.FakeProvider{ProviderName: provider.Anthropic, Summary: "Goal: refactor the parser."}
+	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &testutil.FakeProvider{ProviderName: provider.OpenAI}, anthropicFake)
 	cfg.conversation = conversationState{conversation: provider.Conversation{Provider: provider.OpenAI, ResponseID: "resp-1"}}
 
 	if err := commandModel(context.Background(), cfg, []string{"claude-opus-5-5"}); err != nil {
@@ -152,8 +79,8 @@ func TestSwitchModelAcrossProvidersCarriesASummary(t *testing.T) {
 	if cfg.model != (provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}) || cfg.conversation.conversation.Provider != provider.Anthropic {
 		t.Fatalf("expected the seeded Anthropic conversation, got %v %+v", cfg.model, cfg.conversation)
 	}
-	if len(anthropicFake.seeded) != 1 || anthropicFake.seeded[0] != "claude-opus-5-5" {
-		t.Fatalf("expected the new model to be seeded, got %v", anthropicFake.seeded)
+	if len(anthropicFake.Seeded) != 1 || anthropicFake.Seeded[0] != "claude-opus-5-5" {
+		t.Fatalf("expected the new model to be seeded, got %v", anthropicFake.Seeded)
 	}
 
 	previous, err := loadSessionFile(previousSessionPath)
@@ -172,10 +99,10 @@ func TestSwitchModelAcrossProvidersCarriesASummary(t *testing.T) {
 func TestFailedProviderSwitchChangesNothing(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, true)
+	testutil.SetCredentials(t, true, true)
 	recordHistory(historyEntry{Type: "user", Content: "Refactor the parser."})
 
-	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &fakeProvider{name: provider.OpenAI}, &fakeProvider{name: provider.Anthropic, completeErr: errors.New("overloaded")})
+	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &testutil.FakeProvider{ProviderName: provider.OpenAI}, &testutil.FakeProvider{ProviderName: provider.Anthropic, CompleteErr: errors.New("overloaded")})
 	start := conversationState{conversation: provider.Conversation{Provider: provider.OpenAI, ResponseID: "resp-1"}}
 	cfg.conversation = start
 
@@ -190,9 +117,9 @@ func TestFailedProviderSwitchChangesNothing(t *testing.T) {
 func TestSwitchModelByNumberFromTheListing(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 
-	cfg := newModelTestConfig(t, provider.Model{Provider: provider.Anthropic, ID: provider.DefaultAnthropicModel}, &fakeProvider{name: provider.Anthropic})
+	cfg := newModelTestConfig(t, provider.Model{Provider: provider.Anthropic, ID: provider.DefaultAnthropicModel}, &testutil.FakeProvider{ProviderName: provider.Anthropic})
 	if err := commandModel(context.Background(), cfg, nil); err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -214,9 +141,9 @@ func TestSwitchModelByNumberFromTheListing(t *testing.T) {
 func TestModelListIncludesLiveModels(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 
-	cfg := newModelTestConfig(t, provider.Model{Provider: provider.Anthropic, ID: provider.DefaultAnthropicModel}, &fakeProvider{name: provider.Anthropic, listed: []string{"claude-opus-5-5-20261001", "claude-opus-4-8"}})
+	cfg := newModelTestConfig(t, provider.Model{Provider: provider.Anthropic, ID: provider.DefaultAnthropicModel}, &testutil.FakeProvider{ProviderName: provider.Anthropic, Listed: []string{"claude-opus-5-5-20261001", "claude-opus-4-8"}})
 	if err := commandModel(context.Background(), cfg, []string{"list"}); err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -243,7 +170,7 @@ func TestSessionRoundTripAndCorruptFile(t *testing.T) {
 	}
 	saveSession(cfg)
 
-	info, err := os.Stat(filepath.Join(statePath(t, ""), "session.json"))
+	info, err := os.Stat(filepath.Join(testutil.StatePath(t, ""), "session.json"))
 	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("expected a private session file, got %v (%v)", info.Mode().Perm(), err)
 	}
@@ -255,11 +182,11 @@ func TestSessionRoundTripAndCorruptFile(t *testing.T) {
 		t.Fatalf("unexpected session %+v", saved)
 	}
 
-	os.WriteFile(filepath.Join(statePath(t, ""), "session.json"), []byte("{broken"), 0600)
+	os.WriteFile(filepath.Join(testutil.StatePath(t, ""), "session.json"), []byte("{broken"), 0600)
 	if saved, err := loadSessionFile(sessionPath); err != nil || saved != nil {
 		t.Fatalf("expected a corrupt session to be set aside, got %+v (%v)", saved, err)
 	}
-	if matches, _ := filepath.Glob(filepath.Join(statePath(t, ""), "session.json.corrupt-*")); len(matches) != 1 {
+	if matches, _ := filepath.Glob(filepath.Join(testutil.StatePath(t, ""), "session.json.corrupt-*")); len(matches) != 1 {
 		t.Fatalf("expected the corrupt file to be kept aside, found %d", len(matches))
 	}
 }
@@ -267,7 +194,7 @@ func TestSessionRoundTripAndCorruptFile(t *testing.T) {
 func TestStartupPrecedence(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, true)
+	testutil.SetCredentials(t, true, true)
 
 	saved := &savedSession{Version: sessionVersion, Model: "anthropic:claude-sonnet-5-5", Effort: "high"}
 	if model, _ := startupModel(saved, ""); model != (provider.Model{Provider: provider.Anthropic, ID: "claude-sonnet-5-5"}) {
@@ -294,7 +221,7 @@ func TestStartupPrecedence(t *testing.T) {
 		t.Fatalf("expected GOAT_EFFORT to win, got %v", effort)
 	}
 
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 	if model := provider.DefaultModel(); model != (provider.Model{Provider: provider.Anthropic, ID: provider.DefaultAnthropicModel}) {
 		t.Fatalf("expected the Anthropic default with only an Anthropic key, got %v", model)
 	}
@@ -303,7 +230,7 @@ func TestStartupPrecedence(t *testing.T) {
 func TestLoadConfigRestoresMatchingSessionAndSetsAsideOthers(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, true)
+	testutil.SetCredentials(t, true, true)
 
 	session := savedSession{Version: sessionVersion, Model: "anthropic:claude-opus-5-5", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}, PromptFingerprint: promptFingerprint(false)}
 	if err := writeSessionFile(sessionPath, session); err != nil {
@@ -339,7 +266,7 @@ func TestLoadConfigRestoresMatchingSessionAndSetsAsideOthers(t *testing.T) {
 func TestLoadConfigFallsBackWhenSavedProviderHasNoKey(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, false)
+	testutil.SetCredentials(t, true, false)
 
 	writeSessionFile(sessionPath, savedSession{Version: sessionVersion, Model: "anthropic:claude-opus-5-5"})
 	if cfg := loadConfig(cliOptions{}); cfg.model != (provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}) {
@@ -352,7 +279,7 @@ func TestStaleConversationIsCompactedBeforeUse(t *testing.T) {
 	chdirForTest(t, workDir)
 	recordHistory(historyEntry{Type: "user", Content: "earlier work"})
 
-	p := &fakeProvider{name: provider.Anthropic, summary: "Summary."}
+	p := &testutil.FakeProvider{ProviderName: provider.Anthropic, Summary: "Summary."}
 	cfg := newModelTestConfig(t, provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}, p)
 	cfg.conversation = conversationState{conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"old":true}`)}}}
 	cfg.staleConversation = true
@@ -380,7 +307,7 @@ func TestRunPromptSavesTheSessionAfterEveryToolRound(t *testing.T) {
 	}
 	t.Cleanup(func() { sessionSaver = previousSaver })
 
-	p := &fakeProvider{name: provider.Anthropic, responses: []*provider.Response{
+	p := &testutil.FakeProvider{ProviderName: provider.Anthropic, Responses: []*provider.Response{
 		{ID: "r1", Stop: provider.StopToolUse, ToolCalls: []provider.ToolCall{{ID: "t1", Name: "read_dir", Arguments: `{"path":"."}`}}, Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"n":1}`)}}},
 		{ID: "r2", Stop: provider.StopEndTurn, Text: "done", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"n":2}`)}}},
 	}}
@@ -420,9 +347,9 @@ func TestOpenAIRefusalThroughTheLoopKeepsPendingResults(t *testing.T) {
 func TestResumedConversationFindsItsOwnHistory(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, false)
+	testutil.SetCredentials(t, true, false)
 
-	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &fakeProvider{name: provider.OpenAI, summary: "s"})
+	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &testutil.FakeProvider{ProviderName: provider.OpenAI, Summary: "s"})
 	startConversation(cfg, conversationState{})
 	recordHistory(historyEntry{Type: "user", Content: "conversation A work"})
 	recordHistory(historyEntry{Type: "assistant", Content: "A reply", ResponseID: "resp-a", ContextTokens: 140000})
@@ -449,7 +376,7 @@ func TestResumedConversationFindsItsOwnHistory(t *testing.T) {
 func TestStartupSwapsInThePreviousConversationForTheProvider(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, true)
+	testutil.SetCredentials(t, true, true)
 
 	anthropicSession := savedSession{Version: sessionVersion, ConversationID: "cA", Model: "anthropic:claude-opus-5-5", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"a":1}`)}}}
 	openAISession := savedSession{Version: sessionVersion, ConversationID: "cB", Model: "openai:gpt-6-luna", Conversation: provider.Conversation{Provider: provider.OpenAI, ResponseID: "resp-b"}}
@@ -470,7 +397,7 @@ func TestStartupSwapsInThePreviousConversationForTheProvider(t *testing.T) {
 func TestStartupMismatchStartsASeparateConversation(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, true)
+	testutil.SetCredentials(t, true, true)
 
 	activeConversationID = "cA"
 	recordHistory(historyEntry{Type: "user", Content: "SECRET-A anthropic work"})
@@ -505,14 +432,14 @@ func TestStartupSkipsModelsWithoutCredentials(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 	t.Setenv("GOAT_MODEL", "gpt-6-luna")
 	saved := &savedSession{Version: sessionVersion, Model: "anthropic:claude-sonnet-5-5"}
 	if model, _ := startupModel(saved, ""); model != (provider.Model{Provider: provider.Anthropic, ID: "claude-sonnet-5-5"}) {
 		t.Fatalf("expected the saved Anthropic model, got %v", model)
 	}
 
-	setCredentials(t, true, false)
+	testutil.SetCredentials(t, true, false)
 	t.Setenv("OPENAI_MODEL", "gpt-5.1")
 	if model, _ := startupModel(&savedSession{Version: sessionVersion, Model: "anthropic:claude-opus-5-5"}, ""); model != (provider.Model{Provider: provider.OpenAI, ID: "gpt-5.1"}) {
 		t.Fatalf("expected OPENAI_MODEL after skipping the saved Anthropic model, got %v", model)
@@ -522,9 +449,9 @@ func TestStartupSkipsModelsWithoutCredentials(t *testing.T) {
 func TestModelPickerRejectsUnknownWords(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, false)
+	testutil.SetCredentials(t, true, false)
 
-	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &fakeProvider{name: provider.OpenAI})
+	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &testutil.FakeProvider{ProviderName: provider.OpenAI})
 	if err := commandModel(context.Background(), cfg, []string{"cancel"}); err == nil {
 		t.Fatal("expected an unknown word to be rejected")
 	}
@@ -539,12 +466,12 @@ func TestModelPickerRejectsUnknownWords(t *testing.T) {
 func TestConversationWithoutIDKeepsItsHistoryAcrossClearAndResume(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, false)
+	testutil.SetCredentials(t, true, false)
 
 	// A conversation from before entries had IDs.
 	recordHistory(historyEntry{Type: "user", Content: "LEGACY-A work"})
 	recordHistory(historyEntry{Type: "assistant", Content: "A reply", ResponseID: "resp-a", ContextTokens: 140000})
-	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &fakeProvider{name: provider.OpenAI})
+	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &testutil.FakeProvider{ProviderName: provider.OpenAI})
 	cfg.conversation = conversationState{conversation: provider.Conversation{Provider: provider.OpenAI, ResponseID: "resp-a"}}
 
 	if err := commandClear(context.Background(), cfg, nil); err != nil {
@@ -568,7 +495,7 @@ func TestConversationWithoutIDKeepsItsHistoryAcrossClearAndResume(t *testing.T) 
 func TestFreshStartGetsAConversationID(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 
 	loadConfig(cliOptions{})
 	if activeConversationID == "" {
@@ -579,7 +506,7 @@ func TestFreshStartGetsAConversationID(t *testing.T) {
 func TestSavingKeepsAStaleConversationStale(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 
 	writeSessionFile(sessionPath, savedSession{Version: sessionVersion, ConversationID: "c1", Model: "anthropic:claude-opus-5-5", PromptFingerprint: "older", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}})
 	cfg := loadConfig(cliOptions{continueSession: true})
@@ -598,7 +525,7 @@ func TestCompactionSummaryIsCountedOnce(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	p := &fakeProvider{name: provider.OpenAI, summary: "UNIQUESUMMARY", completeFailures: 1}
+	p := &testutil.FakeProvider{ProviderName: provider.OpenAI, Summary: "UNIQUESUMMARY", CompleteFailures: 1}
 	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, p)
 	startConversation(cfg, conversationState{conversation: provider.Conversation{Provider: provider.OpenAI, ResponseID: "resp-1"}})
 	recordHistory(historyEntry{Type: "user", Content: "work"})
@@ -610,8 +537,8 @@ func TestCompactionSummaryIsCountedOnce(t *testing.T) {
 	if err := commandCompact(context.Background(), cfg, nil); err != nil {
 		t.Fatalf("expected compaction to retry a transient failure, got %v", err)
 	}
-	if p.completeCalls != 2 {
-		t.Fatalf("expected one retry, got %d call(s)", p.completeCalls)
+	if p.CompleteCalls != 2 {
+		t.Fatalf("expected one retry, got %d call(s)", p.CompleteCalls)
 	}
 	entries, _ := loadConversationHistoryEntries()
 	if count := strings.Count(buildCompactionSource(entries), "UNIQUESUMMARY"); count != 1 {
@@ -635,7 +562,7 @@ func TestAdoptingAnEmptyConversationUsesTheCurrentPrompt(t *testing.T) {
 func TestLegacyResumeUsesTheResponsesOwnHistory(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, false)
+	testutil.SetCredentials(t, true, false)
 
 	recordHistory(historyEntry{Type: "user", Content: "LEGACY"})
 	recordHistory(historyEntry{Type: "assistant", Content: "legacy answer", ResponseID: "resp-old", ContextTokens: 500})
@@ -658,8 +585,8 @@ func TestLegacyResumeUsesTheResponsesOwnHistory(t *testing.T) {
 func TestResumeSaysWhenItRestoresAnotherEffort(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, false)
-	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &fakeProvider{name: provider.OpenAI})
+	testutil.SetCredentials(t, true, false)
+	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenAI, ID: provider.DefaultOpenAIModel}, &testutil.FakeProvider{ProviderName: provider.OpenAI})
 	cfg.reasoningEffort = provider.EffortLow
 	cfg.conversation = conversationState{conversation: provider.Conversation{Provider: provider.OpenAI, ResponseID: "resp-a"}}
 	if err := commandClear(context.Background(), cfg, nil); err != nil {
@@ -667,7 +594,7 @@ func TestResumeSaysWhenItRestoresAnotherEffort(t *testing.T) {
 	}
 	cfg.reasoningEffort = provider.EffortHigh
 
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := commandResume(context.Background(), cfg, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -680,7 +607,7 @@ func TestResumeSaysWhenItRestoresAnotherEffort(t *testing.T) {
 func TestStartBeginsANewConversationAndKeepsTheSavedOneForResume(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 
 	saved := savedSession{Version: sessionVersion, ConversationID: "cOld", Model: "anthropic:claude-opus-5-5", Effort: "high", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"old":true}`)}}, PromptFingerprint: promptFingerprint(false)}
 	writeSessionFile(sessionPath, saved)
@@ -710,7 +637,7 @@ func TestStartBeginsANewConversationAndKeepsTheSavedOneForResume(t *testing.T) {
 func TestStartingTwiceKeepsTheConversationBeforeAnEmptyOne(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 
 	writeSessionFile(sessionPath, savedSession{Version: sessionVersion, ConversationID: "cOld", Model: "anthropic:claude-opus-5-5", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}})
 	loadConfig(cliOptions{})
@@ -727,7 +654,7 @@ func TestStartingTwiceKeepsTheConversationBeforeAnEmptyOne(t *testing.T) {
 func TestOneShotStartWritesNoSessionFiles(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, true, true)
+	testutil.SetCredentials(t, true, true)
 
 	writeSessionFile(sessionPath, savedSession{Version: sessionVersion, Model: "anthropic:claude-opus-5-5", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}})
 	var writes []string
@@ -775,7 +702,7 @@ func TestLongTurnIsCompactedBetweenToolRounds(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	p := &fakeProvider{name: provider.Anthropic, summary: "MIDSUMMARY", responses: []*provider.Response{
+	p := &testutil.FakeProvider{ProviderName: provider.Anthropic, Summary: "MIDSUMMARY", Responses: []*provider.Response{
 		{ID: "r1", Stop: provider.StopToolUse, ToolCalls: []provider.ToolCall{{ID: "t1", Name: "read_dir", Arguments: `{"path":"."}`}}, Usage: provider.Usage{InputTokens: defaultClaudeAutoCompactTokens + 1}, Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"n":1}`)}}},
 		{ID: "r2", Stop: provider.StopEndTurn, Text: "done", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"n":2}`)}}},
 	}}
@@ -785,10 +712,10 @@ func TestLongTurnIsCompactedBetweenToolRounds(t *testing.T) {
 	if err := runPrompt(context.Background(), cfg, "look around"); err != nil {
 		t.Fatalf("runPrompt: %v", err)
 	}
-	if p.completeCalls != 1 || len(p.requests) != 2 {
-		t.Fatalf("expected one compaction between the two requests, got %d summaries and %d requests", p.completeCalls, len(p.requests))
+	if p.CompleteCalls != 1 || len(p.Requests) != 2 {
+		t.Fatalf("expected one compaction between the two requests, got %d summaries and %d requests", p.CompleteCalls, len(p.Requests))
 	}
-	next := p.requests[1]
+	next := p.Requests[1]
 	if len(next.Conversation.Messages) != 1 || string(next.Conversation.Messages[0]) != `{"seed":true}` || len(next.ToolResults) != 0 {
 		t.Fatalf("expected the second round to continue from the summary without the old tool results, got %+v", next)
 	}
@@ -817,30 +744,30 @@ func TestMidTurnCompactionStopsWhenItCannotHelp(t *testing.T) {
 	chdirForTest(t, workDir)
 
 	// Every round stays over the threshold, even right after compacting.
-	p := &fakeProvider{name: provider.Anthropic, summary: "s", responses: toolRounds(4, defaultClaudeAutoCompactTokens+1)}
+	p := &testutil.FakeProvider{ProviderName: provider.Anthropic, Summary: "s", Responses: toolRounds(4, defaultClaudeAutoCompactTokens+1)}
 	cfg := newModelTestConfig(t, provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}, p)
 	if err := runPrompt(context.Background(), cfg, "work"); err != nil {
 		t.Fatalf("runPrompt: %v", err)
 	}
-	if p.completeCalls != 1 {
-		t.Fatalf("expected one compaction for the turn, got %d", p.completeCalls)
+	if p.CompleteCalls != 1 {
+		t.Fatalf("expected one compaction for the turn, got %d", p.CompleteCalls)
 	}
 
 	// A failed summary is not retried every round either.
-	p = &fakeProvider{name: provider.Anthropic, completeErr: errors.New("summary refused"), responses: toolRounds(4, defaultClaudeAutoCompactTokens+1)}
+	p = &testutil.FakeProvider{ProviderName: provider.Anthropic, CompleteErr: errors.New("summary refused"), Responses: toolRounds(4, defaultClaudeAutoCompactTokens+1)}
 	cfg = newModelTestConfig(t, provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}, p)
 	if err := runPrompt(context.Background(), cfg, "work"); err != nil {
 		t.Fatalf("runPrompt: %v", err)
 	}
-	if p.completeCalls != 1 {
-		t.Fatalf("expected one failed compaction attempt for the turn, got %d", p.completeCalls)
+	if p.CompleteCalls != 1 {
+		t.Fatalf("expected one failed compaction attempt for the turn, got %d", p.CompleteCalls)
 	}
 }
 
 func TestContinueAfterAnEmptyStartPicksUpTheLastConversation(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 
 	writeSessionFile(sessionPath, savedSession{Version: sessionVersion, ConversationID: "cOld", Model: "anthropic:claude-opus-5-5", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}})
 	loadConfig(cliOptions{})
@@ -853,7 +780,7 @@ func TestContinueAfterAnEmptyStartPicksUpTheLastConversation(t *testing.T) {
 func TestStartLeavesTheSessionAloneWhenItCannotKeepIt(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 
 	writeSessionFile(sessionPath, savedSession{Version: sessionVersion, ConversationID: "cOld", Model: "anthropic:claude-opus-5-5", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}})
 	var writes []string
@@ -878,7 +805,7 @@ func TestShortTurnIsNotCompactedBetweenToolRounds(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	p := &fakeProvider{name: provider.Anthropic, summary: "s", responses: []*provider.Response{
+	p := &testutil.FakeProvider{ProviderName: provider.Anthropic, Summary: "s", Responses: []*provider.Response{
 		{ID: "r1", Stop: provider.StopToolUse, ToolCalls: []provider.ToolCall{{ID: "t1", Name: "read_dir", Arguments: `{"path":"."}`}}, Usage: provider.Usage{InputTokens: 1000}, Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"n":1}`)}}},
 		{ID: "r2", Stop: provider.StopEndTurn, Text: "done", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"n":2}`)}}},
 	}}
@@ -887,8 +814,8 @@ func TestShortTurnIsNotCompactedBetweenToolRounds(t *testing.T) {
 	if err := runPrompt(context.Background(), cfg, "look around"); err != nil {
 		t.Fatalf("runPrompt: %v", err)
 	}
-	if p.completeCalls != 0 || len(p.requests[1].ToolResults) != 1 || p.requests[1].UserText != "" {
-		t.Fatalf("expected the tool results to go straight back, got %d summaries and %+v", p.completeCalls, p.requests[1])
+	if p.CompleteCalls != 0 || len(p.Requests[1].ToolResults) != 1 || p.Requests[1].UserText != "" {
+		t.Fatalf("expected the tool results to go straight back, got %d summaries and %+v", p.CompleteCalls, p.Requests[1])
 	}
 }
 
@@ -897,9 +824,9 @@ func TestOverflowingPromptIsCompactedAndSentAgain(t *testing.T) {
 	chdirForTest(t, workDir)
 	recordHistory(historyEntry{Type: "user", Content: "earlier work"})
 
-	p := &fakeProvider{name: provider.Anthropic, summary: "s",
-		sendErrs:  []error{errors.New("400 invalid_request_error: prompt is too long: 1000500 tokens > 1000000 maximum")},
-		responses: []*provider.Response{{ID: "r1", Stop: provider.StopEndTurn, Text: "ok", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}}},
+	p := &testutil.FakeProvider{ProviderName: provider.Anthropic, Summary: "s",
+		SendErrs:  []error{errors.New("400 invalid_request_error: prompt is too long: 1000500 tokens > 1000000 maximum")},
+		Responses: []*provider.Response{{ID: "r1", Stop: provider.StopEndTurn, Text: "ok", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}}},
 	}
 	cfg := newModelTestConfig(t, provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}, p)
 	cfg.conversation = conversationState{conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"old":true}`)}}}
@@ -907,10 +834,10 @@ func TestOverflowingPromptIsCompactedAndSentAgain(t *testing.T) {
 	if err := runPrompt(context.Background(), cfg, "next step"); err != nil {
 		t.Fatalf("expected the retry to succeed, got %v", err)
 	}
-	if p.completeCalls != 1 || len(p.requests) != 2 {
-		t.Fatalf("expected one compaction and one retry, got %d summaries and %d requests", p.completeCalls, len(p.requests))
+	if p.CompleteCalls != 1 || len(p.Requests) != 2 {
+		t.Fatalf("expected one compaction and one retry, got %d summaries and %d requests", p.CompleteCalls, len(p.Requests))
 	}
-	if retry := p.requests[1]; retry.UserText != modelNote("claude-opus-5-5", provider.Anthropic)+"next step" || string(retry.Conversation.Messages[0]) != `{"seed":true}` {
+	if retry := p.Requests[1]; retry.UserText != modelNote("claude-opus-5-5", provider.Anthropic)+"next step" || string(retry.Conversation.Messages[0]) != `{"seed":true}` {
 		t.Fatalf("expected the prompt again in the compacted conversation, got %+v", retry)
 	}
 }
@@ -920,19 +847,19 @@ func TestOverflowPartwayThroughATurnCarriesOnInsteadOfStartingOver(t *testing.T)
 	chdirForTest(t, workDir)
 
 	rounds := toolRounds(1, 1000)
-	p := &fakeProvider{name: provider.Anthropic, summary: "s",
-		sendErrs:  []error{nil, errors.New("400: This model's maximum context length is 128000 tokens")},
-		responses: rounds,
+	p := &testutil.FakeProvider{ProviderName: provider.Anthropic, Summary: "s",
+		SendErrs:  []error{nil, errors.New("400: This model's maximum context length is 128000 tokens")},
+		Responses: rounds,
 	}
 	cfg := newModelTestConfig(t, provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}, p)
 
 	if err := runPrompt(context.Background(), cfg, "do the work"); err != nil {
 		t.Fatalf("expected the retry to succeed, got %v", err)
 	}
-	if len(p.requests) != 3 {
-		t.Fatalf("expected the turn, the failed round and the retry, got %d requests", len(p.requests))
+	if len(p.Requests) != 3 {
+		t.Fatalf("expected the turn, the failed round and the retry, got %d requests", len(p.Requests))
 	}
-	retry := p.requests[2]
+	retry := p.Requests[2]
 	if strings.Contains(retry.UserText, "do the work") || !strings.Contains(retry.UserText, continueAfterRecoveryNote) || !strings.Contains(retry.UserText, "Result of read_dir (ok):") || len(retry.ToolResults) != 0 {
 		t.Fatalf("expected the retry to carry on with the owed tool results, got %+v", retry)
 	}
@@ -944,22 +871,22 @@ func TestTurnStartCountsThePromptAboutToBeSent(t *testing.T) {
 
 	// Claude Haiku 5.5 compacts at 90K, under its 100K price step.
 	model := provider.Model{Provider: provider.Anthropic, ID: "claude-haiku-5-5"}
-	setup := func() (*fakeProvider, *config) {
+	setup := func() (*testutil.FakeProvider, *config) {
 		startConversation(&config{model: model}, conversationState{})
 		recordHistory(historyEntry{Type: "assistant", Content: "earlier", ResponseID: "r0", ContextTokens: 85000})
-		p := &fakeProvider{name: provider.Anthropic, summary: "s", responses: []*provider.Response{{ID: "r1", Stop: provider.StopEndTurn, Text: "ok", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}}}}
+		p := &testutil.FakeProvider{ProviderName: provider.Anthropic, Summary: "s", Responses: []*provider.Response{{ID: "r1", Stop: provider.StopEndTurn, Text: "ok", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}}}}
 		cfg := newModelTestConfig(t, model, p)
 		cfg.conversation = conversationState{conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}}
 		return p, cfg
 	}
 
 	p, cfg := setup()
-	if err := runPrompt(context.Background(), cfg, "short"); err != nil || p.completeCalls != 0 {
-		t.Fatalf("expected a short prompt to go without compacting, got %v after %d summaries", err, p.completeCalls)
+	if err := runPrompt(context.Background(), cfg, "short"); err != nil || p.CompleteCalls != 0 {
+		t.Fatalf("expected a short prompt to go without compacting, got %v after %d summaries", err, p.CompleteCalls)
 	}
 	p, cfg = setup()
-	if err := runPrompt(context.Background(), cfg, strings.Repeat("log line\n", 4000)); err != nil || p.completeCalls != 1 {
-		t.Fatalf("expected a 10K-token prompt to bring compaction forward, got %v after %d summaries", err, p.completeCalls)
+	if err := runPrompt(context.Background(), cfg, strings.Repeat("log line\n", 4000)); err != nil || p.CompleteCalls != 1 {
+		t.Fatalf("expected a 10K-token prompt to bring compaction forward, got %v after %d summaries", err, p.CompleteCalls)
 	}
 }
 
@@ -967,11 +894,11 @@ func TestPromptTooBigByItselfIsRefusedWithoutCompacting(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	p := &fakeProvider{name: "ollama", summary: "s", sendErrs: []error{errors.New("400: This model's maximum context length is 131072 tokens")}}
+	p := &testutil.FakeProvider{ProviderName: "ollama", Summary: "s", SendErrs: []error{errors.New("400: This model's maximum context length is 131072 tokens")}}
 	cfg := newModelTestConfig(t, provider.Model{Provider: "ollama", ID: "deepseek-r1:8b"}, p)
 	err := runPrompt(context.Background(), cfg, strings.Repeat("x", 4*provider.DefaultContextWindow))
-	if err == nil || !strings.Contains(err.Error(), "prompt itself is too big") || p.completeCalls != 0 {
-		t.Fatalf("expected the prompt to be refused without a summary, got %v after %d summaries", err, p.completeCalls)
+	if err == nil || !strings.Contains(err.Error(), "prompt itself is too big") || p.CompleteCalls != 0 {
+		t.Fatalf("expected the prompt to be refused without a summary, got %v after %d summaries", err, p.CompleteCalls)
 	}
 }
 
@@ -982,18 +909,18 @@ func TestRecoveryAfterCompactingPartwayCarriesOnFromTheTurn(t *testing.T) {
 	// The conversation starts in the same shape a compaction leaves, so only the turn
 	// itself shows that the model had already started.
 	seeded := provider.Conversation{Provider: provider.Anthropic, ResponseID: "seeded-claude-opus-5-5", Messages: []json.RawMessage{json.RawMessage(`{"seed":true}`)}}
-	p := &fakeProvider{name: provider.Anthropic, summary: "s",
-		responses: toolRounds(1, defaultClaudeAutoCompactTokens+1),
-		sendErrs:  []error{nil, errors.New("prompt is too long")},
+	p := &testutil.FakeProvider{ProviderName: provider.Anthropic, Summary: "s",
+		Responses: toolRounds(1, defaultClaudeAutoCompactTokens+1),
+		SendErrs:  []error{nil, errors.New("prompt is too long")},
 	}
-	p.responses[0].Conversation = seeded
+	p.Responses[0].Conversation = seeded
 	cfg := newModelTestConfig(t, provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}, p)
 	cfg.conversation = conversationState{conversation: seeded}
 
 	if err := runPrompt(context.Background(), cfg, "do the work"); err != nil {
 		t.Fatalf("expected the retry to succeed, got %v", err)
 	}
-	retry := p.requests[len(p.requests)-1]
+	retry := p.Requests[len(p.Requests)-1]
 	if strings.Contains(retry.UserText, "do the work") || !strings.Contains(retry.UserText, "Result of read_dir (ok):") {
 		t.Fatalf("expected the retry to carry on with the owed results, got %q", retry.UserText)
 	}
@@ -1002,7 +929,7 @@ func TestRecoveryAfterCompactingPartwayCarriesOnFromTheTurn(t *testing.T) {
 func TestResumeIsRefusedInARunThatIsNotSaved(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	setCredentials(t, false, true)
+	testutil.SetCredentials(t, false, true)
 
 	writeSessionFile(previousSessionPath, savedSession{Version: sessionVersion, ConversationID: "cLatest", Model: "anthropic:claude-opus-5-5", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{}`)}}})
 	cfg := loadConfig(cliOptions{print: true})
@@ -1022,7 +949,7 @@ func TestSwitchModelWithinOpenCodeGoCarriesOverBetweenAPIs(t *testing.T) {
 	loadAll(t)
 	recordHistory(historyEntry{Type: "user", Content: "Refactor the parser."})
 
-	fake := &fakeProvider{name: provider.OpenCodeGo, summary: "Goal: refactor the parser."}
+	fake := &testutil.FakeProvider{ProviderName: provider.OpenCodeGo, Summary: "Goal: refactor the parser."}
 	cfg := newModelTestConfig(t, provider.Model{Provider: provider.OpenCodeGo, ID: "kimi-k3"}, fake)
 	cfg.conversation = conversationState{conversation: provider.Conversation{Provider: provider.OpenCodeGo, Format: provider.FormatChat, Messages: []json.RawMessage{json.RawMessage(`{"role":"user","content":"hi"}`)}}}
 
@@ -1030,15 +957,15 @@ func TestSwitchModelWithinOpenCodeGoCarriesOverBetweenAPIs(t *testing.T) {
 	if err := commandModel(context.Background(), cfg, []string{"opencode-go:glm-5.3"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(fake.seeded) != 0 || len(cfg.conversation.conversation.Messages) != 1 {
-		t.Fatalf("expected the conversation to continue, got %+v (seeded %v)", cfg.conversation, fake.seeded)
+	if len(fake.Seeded) != 0 || len(cfg.conversation.conversation.Messages) != 1 {
+		t.Fatalf("expected the conversation to continue, got %+v (seeded %v)", cfg.conversation, fake.Seeded)
 	}
 
 	// A Messages model cannot read it, so it gets a summary, as another provider would.
 	if err := commandModel(context.Background(), cfg, []string{"opencode-go:minimax-m3"}); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.model != (provider.Model{Provider: provider.OpenCodeGo, ID: "minimax-m3"}) || !slices.Equal(fake.seeded, []string{"minimax-m3"}) {
-		t.Fatalf("expected minimax-m3 to be seeded, got %v (seeded %v)", cfg.model, fake.seeded)
+	if cfg.model != (provider.Model{Provider: provider.OpenCodeGo, ID: "minimax-m3"}) || !slices.Equal(fake.Seeded, []string{"minimax-m3"}) {
+		t.Fatalf("expected minimax-m3 to be seeded, got %v (seeded %v)", cfg.model, fake.Seeded)
 	}
 }

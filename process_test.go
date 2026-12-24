@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 // TestMainProcess runs goat's main in a child process when GOAT_TEST_MAIN is set; the
@@ -97,8 +98,8 @@ func TestProcessPipedCommands(t *testing.T) {
 
 func TestProcessOneShot(t *testing.T) {
 	workspace := t.TempDir()
-	fake := newFakeAnthropic(t, newSSE("msg_1").text("The answer is 4.").stop("end_turn", ""))
-	env := []string{"ANTHROPIC_API_KEY=test", "ANTHROPIC_BASE_URL=" + fake.server.URL}
+	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("The answer is 4.").Stop("end_turn", ""))
+	env := []string{"ANTHROPIC_API_KEY=test", "ANTHROPIC_BASE_URL=" + fake.Server.URL}
 
 	out, errOut, code := runGoat(t, workspace, "what is 2+2", env, "-p", "-m", "claude-opus-5-5")
 	if code != 0 || strings.TrimSpace(out) != "The answer is 4." {
@@ -107,8 +108,8 @@ func TestProcessOneShot(t *testing.T) {
 	if matches, _ := filepath.Glob(workspace + "/state/goat/projects/*/session.json"); len(matches) != 0 {
 		t.Error("expected -p to leave the session alone")
 	}
-	if !strings.Contains(fake.request(0).raw, "what is 2+2") {
-		t.Errorf("expected the piped prompt to be sent: %s", fake.request(0).raw)
+	if !strings.Contains(fake.Request(0).Raw, "what is 2+2") {
+		t.Errorf("expected the piped prompt to be sent: %s", fake.Request(0).Raw)
 	}
 
 	// Nothing listens on port 1, so this run fails and says so.

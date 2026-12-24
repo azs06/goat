@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 func TestProjectInstructionsGoWithTheFirstMessageOnly(t *testing.T) {
@@ -28,16 +29,16 @@ func TestProjectInstructionsGoWithTheFirstMessageOnly(t *testing.T) {
 	projectInstructions = projectInstructionsText
 	t.Cleanup(func() { projectInstructions = previous })
 
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").text("ok").stop("end_turn", ""),
-		newSSE("msg_2").text("ok").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").Text("ok").Stop("end_turn", ""),
+		testutil.NewSSE("msg_2").Text("ok").Stop("end_turn", ""),
 	)
-	p := fake.provider(true)
+	p := fake.Provider(true)
 	conv, err := sendPromptStream(context.Background(), p, "hello", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow})
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := messagesOf(t, fake.request(0))[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	first := testutil.MessagesOf(t, fake.Request(0))[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	for _, want := range []string{"Answer tersely.", "Run go test before finishing.", "hello"} {
 		if !strings.Contains(first, want) {
 			t.Errorf("first message lacks %q:\n%s", want, first)
@@ -49,7 +50,7 @@ func TestProjectInstructionsGoWithTheFirstMessageOnly(t *testing.T) {
 	if _, err := sendPromptStream(context.Background(), p, "again", conv, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow}); err != nil {
 		t.Fatal(err)
 	}
-	second := messagesOf(t, fake.request(1))
+	second := testutil.MessagesOf(t, fake.Request(1))
 	last := second[len(second)-1].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	if last != modelNote("claude-opus-5-5", "anthropic")+"again" {
 		t.Errorf("expected later messages without the instructions, got %q", last)

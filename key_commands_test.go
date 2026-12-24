@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -106,15 +107,15 @@ func TestProcessSendsTheKeyFromACommand(t *testing.T) {
 		t.Skip("the test command is sh")
 	}
 	workDir := t.TempDir()
-	fake := newFakeAnthropic(t, newSSE("msg_1").text("ok").stop("end_turn", ""))
+	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("ok").Stop("end_turn", ""))
 	config := filepath.Join(workDir, "config", "goat")
 	os.MkdirAll(config, 0o700)
-	os.WriteFile(filepath.Join(config, ".env"), []byte("ANTHROPIC_API_KEY_COMMAND=\"printf 'sk-ant-from-command\\\\n'\"\nANTHROPIC_BASE_URL="+fake.server.URL+"\n"), 0o600)
+	os.WriteFile(filepath.Join(config, ".env"), []byte("ANTHROPIC_API_KEY_COMMAND=\"printf 'sk-ant-from-command\\\\n'\"\nANTHROPIC_BASE_URL="+fake.Server.URL+"\n"), 0o600)
 	out, errOut, code := runGoat(t, workDir, "hi", nil, "-p", "-m", "claude-opus-5-5")
 	if code != 0 || strings.TrimSpace(out) != "ok" {
 		t.Fatalf("stdout %q stderr %q exit %d", out, errOut, code)
 	}
-	if key := fake.request(0).header.Get("X-Api-Key"); key != "sk-ant-from-command" {
+	if key := fake.Request(0).Header.Get("X-Api-Key"); key != "sk-ant-from-command" {
 		t.Errorf("the request carried %q", key)
 	}
 }
@@ -134,11 +135,11 @@ func TestProcessKeepsPipedInputFromAKeyCommand(t *testing.T) {
 		t.Skip("the test command is sh")
 	}
 	workDir := t.TempDir()
-	fake := newFakeAnthropic(t, newSSE("msg_1").text("ok").stop("end_turn", ""))
+	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("ok").Stop("end_turn", ""))
 	// cat would swallow the piped prompt if the command shared goat's input.
-	env := []string{"ANTHROPIC_API_KEY_COMMAND=cat >/dev/null; echo sk-test", "ANTHROPIC_BASE_URL=" + fake.server.URL}
+	env := []string{"ANTHROPIC_API_KEY_COMMAND=cat >/dev/null; echo sk-test", "ANTHROPIC_BASE_URL=" + fake.Server.URL}
 	out, errOut, code := runGoat(t, workDir, "what is 2+2", env, "-p", "-m", "claude-opus-5-5")
-	if code != 0 || strings.TrimSpace(out) != "ok" || !strings.Contains(fake.request(0).raw, "what is 2+2") {
+	if code != 0 || strings.TrimSpace(out) != "ok" || !strings.Contains(fake.Request(0).Raw, "what is 2+2") {
 		t.Fatalf("stdout %q stderr %q exit %d", out, errOut, code)
 	}
 }

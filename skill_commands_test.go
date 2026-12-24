@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/azs06/goat/internal/testutil"
 )
 
 func writeTestSkill(t *testing.T, dir, name, frontmatter, body string) {
@@ -20,7 +22,7 @@ func writeTestSkill(t *testing.T, dir, name, frontmatter, body string) {
 }
 
 func TestFirstMessageListsTheSkills(t *testing.T) {
-	cfg := seamConfig(t, newFakeAnthropic(t).provider(true))
+	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
 	writeTestSkill(t, filepath.Join(config, "goat", "skills"), "deploy", "description: The user's deploy steps.\n", "")
@@ -34,7 +36,7 @@ func TestFirstMessageListsTheSkills(t *testing.T) {
 		t.Fatalf("expected the skill list, got:\n%s", text)
 	}
 
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "/skills"); err != nil {
 			t.Fatal(err)
 		}
@@ -53,18 +55,18 @@ func TestFirstMessageListsTheSkills(t *testing.T) {
 }
 
 func TestSkillCommandSendsTheSkill(t *testing.T) {
-	fake := newFakeAnthropic(t, newSSE("msg_1").text("Done.").stop("end_turn", ""))
-	cfg := seamConfig(t, fake.provider(true))
+	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("Done.").Stop("end_turn", ""))
+	cfg := seamConfig(t, fake.Provider(true))
 	sessionSaver = func(string, savedSession) error { return nil }
 	t.Cleanup(func() { sessionSaver = writeSessionFile })
 	writeTestSkill(t, filepath.Join(".agents", "skills"), "manual", "description: Only by hand.\ndisable-model-invocation: true\n", "Step one: say SKILL-BODY.")
 
-	captureStdout(t, func() {
+	testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "/skill manual tag v1.2\nwith notes"); err != nil {
 			t.Fatal(err)
 		}
 	})
-	sent := fake.request(0).raw
+	sent := fake.Request(0).Raw
 	for _, want := range []string{"Use the skill manual for this request.", "Its directory is .agents/skills/manual", "Step one: say SKILL-BODY.", `tag v1.2\nwith notes`} {
 		if !strings.Contains(sent, want) {
 			t.Errorf("request lacks %q:\n%s", want, sent)

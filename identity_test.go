@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 func TestSystemPromptSaysTheAgentIsGoat(t *testing.T) {
@@ -25,11 +26,11 @@ func TestEachPromptNamesTheModelInUse(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	fake := newFakeAnthropic(t,
-		newSSE("msg_1").text("goat").stop("end_turn", ""),
-		newSSE("msg_2").text("goat").stop("end_turn", ""),
+	fake := testutil.NewFakeAnthropic(t,
+		testutil.NewSSE("msg_1").Text("goat").Stop("end_turn", ""),
+		testutil.NewSSE("msg_2").Text("goat").Stop("end_turn", ""),
 	)
-	p := fake.provider(true)
+	p := fake.Provider(true)
 	conv, err := sendPromptStream(context.Background(), p, "who are you?", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow})
 	if err != nil {
 		t.Fatal(err)
@@ -39,11 +40,11 @@ func TestEachPromptNamesTheModelInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first := messagesOf(t, fake.request(0))[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	first := testutil.MessagesOf(t, fake.Request(0))[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	if first != "[goat is using the model claude-opus-5-5 via anthropic.]\n\nwho are you?" {
 		t.Errorf("first prompt %q", first)
 	}
-	second := messagesOf(t, fake.request(1))
+	second := testutil.MessagesOf(t, fake.Request(1))
 	last := second[len(second)-1].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	if !strings.HasPrefix(last, "[Plan mode is on") || !strings.HasSuffix(last, "[goat is using the model claude-sonnet-5-5 via anthropic.]\n\nand now?") {
 		t.Errorf("second prompt %q", last)
@@ -65,11 +66,11 @@ func TestModelNoteComesBeforeShellOutput(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	fake := newFakeAnthropic(t, newSSE("msg_1").text("ok").stop("end_turn", ""))
-	if _, err := sendPromptStream(context.Background(), fake.provider(true), "what failed?", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow, contextNote: "[shell output]\n\n"}); err != nil {
+	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("ok").Stop("end_turn", ""))
+	if _, err := sendPromptStream(context.Background(), fake.Provider(true), "what failed?", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow, contextNote: "[shell output]\n\n"}); err != nil {
 		t.Fatal(err)
 	}
-	text := messagesOf(t, fake.request(0))[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	text := testutil.MessagesOf(t, fake.Request(0))[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	if text != "[goat is using the model claude-opus-5-5 via anthropic.]\n\n[shell output]\n\nwhat failed?" {
 		t.Errorf("prompt %q", text)
 	}

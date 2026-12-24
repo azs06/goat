@@ -8,24 +8,10 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
-	"github.com/azs06/goat/internal/tools"
-
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/testutil"
+	"github.com/azs06/goat/internal/tools"
 )
-
-// withColor turns styling on or off for the rest of the test.
-func withColor(t *testing.T, enabled bool) {
-	t.Helper()
-	t.Cleanup(style.SetEnabled(enabled))
-	t.Cleanup(style.SetTrueColor(false))
-}
-
-func chromeAssertPlain(t *testing.T, name, text string) {
-	t.Helper()
-	if strings.ContainsAny(text, "\x1b\r") {
-		t.Errorf("%s: plain output contains escapes or carriage returns: %q", name, text)
-	}
-}
 
 func TestShortenHome(t *testing.T) {
 	cases := []struct{ path, home, want string }{
@@ -43,7 +29,7 @@ func TestShortenHome(t *testing.T) {
 }
 
 func TestTruncateToWidth(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	if got := style.TruncateToWidth("hello", 10); got != "hello" {
 		t.Errorf("short text changed: %q", got)
 	}
@@ -56,14 +42,14 @@ func TestTruncateToWidth(t *testing.T) {
 }
 
 func TestRenderBanner(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	plain := renderBanner("openai:gpt-6", "medium", "~/code", "", 80)
-	chromeAssertPlain(t, "banner", plain)
+	testutil.AssertPlain(t, "banner", plain)
 	if !strings.Contains(plain, "Welcome to G.O.A.T 🐐 agent") || !strings.Contains(plain, "Model: openai:gpt-6 (effort medium)") {
 		t.Errorf("plain banner lost its text: %q", plain)
 	}
 
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	for _, width := range []int{20, 50, 200} {
 		banner := renderBanner("anthropic:claude-opus-5-5", "high", "~/a/very/long/path/that/does/not/fit/in/a/narrow/terminal", "", width)
 		lines := strings.Split(banner, "\n")
@@ -83,7 +69,7 @@ func TestRenderBanner(t *testing.T) {
 }
 
 func TestRenderFooterFitsWidth(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	footer := renderFooter([]string{"anthropic:claude-opus-5-5", "effort high", "~12k ctx", "auto-approve on", "/help for commands"}, 40)
 	if w := style.VisibleWidth(footer); w > 39 {
 		t.Errorf("footer is %d wide, want at most 39", w)
@@ -119,7 +105,7 @@ func TestInputRowsAndCleanup(t *testing.T) {
 		}
 	}
 
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	// One input row plus the rule above it.
 	if got := renderPromptCleanup("hi", 80); got != "\x1b[2A\r\x1b[J" {
 		t.Errorf("cleanup = %q", got)
@@ -127,7 +113,7 @@ func TestInputRowsAndCleanup(t *testing.T) {
 }
 
 func TestRenderPromptFrameEndsOnPromptLine(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	frame := renderPromptFrame(renderFooter([]string{"model"}, 40), 40)
 	if !strings.HasSuffix(frame, "\x1b[2A\x1b[3G") {
 		t.Errorf("frame does not move back to the prompt: %q", frame)
@@ -138,23 +124,23 @@ func TestRenderPromptFrameEndsOnPromptLine(t *testing.T) {
 }
 
 func TestRenderUserMessage(t *testing.T) {
-	withColor(t, false)
-	chromeAssertPlain(t, "user message", renderUserMessage("fix it", 80))
-	withColor(t, true)
+	testutil.WithColor(t, false)
+	testutil.AssertPlain(t, "user message", renderUserMessage("fix it", 80))
+	testutil.WithColor(t, true)
 	if got := style.StripANSI(renderUserMessage("fix it", 80)); got != "❯ fix it " {
 		t.Errorf("got %q", got)
 	}
 }
 
 func TestRenderWorked(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	if got := style.StripANSI(renderWorked(12*time.Second + 400*time.Millisecond)); got != "✻ Worked for 12s" {
 		t.Errorf("got %q", got)
 	}
 }
 
 func TestRenderApprovalCard(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	raw := renderApprovalCard("echo hi\nrm -rf \x1b[2Jbuild", "sub dir", 80)
 	if strings.Contains(raw, "\x1b[2J") {
 		t.Errorf("command escape reached the terminal: %q", raw)
@@ -168,9 +154,9 @@ func TestRenderApprovalCard(t *testing.T) {
 }
 
 func TestRenderHelpTable(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	plain := renderHelpTable()
-	chromeAssertPlain(t, "help", plain)
+	testutil.AssertPlain(t, "help", plain)
 	for _, want := range []string{"Conversation\n  /clear ", "Start a new conversation", "(also /new, /reset)", "Workspace\n  /plan [on|off]"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("plain help lacks %q:\n%s", want, plain)
@@ -178,7 +164,7 @@ func TestRenderHelpTable(t *testing.T) {
 	}
 
 	// Colored help wraps long descriptions under their column, but says the same.
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	colored := style.StripANSI(renderHelpTable())
 	if strings.Join(strings.Fields(colored), " ") != strings.Join(strings.Fields(plain), " ") {
 		t.Errorf("colored help differs from plain once unstyled:\n%s", colored)
@@ -191,9 +177,9 @@ func TestRenderHelpTable(t *testing.T) {
 }
 
 func TestRenderToolList(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	plain := renderToolList()
-	chromeAssertPlain(t, "tool list", plain)
+	testutil.AssertPlain(t, "tool list", plain)
 	for _, spec := range slices.Concat(tools.Specs, tools.AgentSpecs) {
 		if !strings.Contains(plain, spec.Name) {
 			t.Errorf("plain tool list lacks %s", spec.Name)
@@ -212,7 +198,7 @@ func TestRenderToolList(t *testing.T) {
 	}
 
 	// Colored, the summaries wrap but every word survives.
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	colored := style.StripANSI(renderToolList())
 	flat := strings.Join(strings.Fields(colored), " ")
 	for _, spec := range slices.Concat(tools.Specs, tools.AgentSpecs) {
@@ -240,7 +226,7 @@ func TestFirstSentence(t *testing.T) {
 }
 
 func TestRenderKeyValues(t *testing.T) {
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	got := renderKeyValues([][2]string{{"Model:", "x"}, {"Workspace:", "/w"}})
 	if got != "Model:     x\nWorkspace: /w" {
 		t.Errorf("got %q", got)
@@ -251,21 +237,21 @@ func TestRenderModelChoices(t *testing.T) {
 	a := provider.Model{Provider: provider.OpenAI, ID: "gpt-a"}
 	b := provider.Model{Provider: provider.Anthropic, ID: "claude-b"}
 
-	withColor(t, false)
+	testutil.WithColor(t, false)
 	got := renderModelChoices([]provider.Model{a, b}, b)
 	want := "   1. " + a.String() + "\n*  2. " + b.String()
 	if got != want {
 		t.Errorf("plain listing = %q, want %q", got, want)
 	}
 
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	if colored := style.StripANSI(renderModelChoices([]provider.Model{a, b}, b)); !strings.Contains(colored, "❯  2. "+b.String()) {
 		t.Errorf("colored listing = %q", colored)
 	}
 }
 
 func TestRenderUserMessageEscapesAndFitsWidth(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	if raw := renderUserMessage("up\x1b[Aarrow", 80); strings.Contains(style.StripANSI(raw), "\x1b") {
 		t.Errorf("control characters reached the terminal: %q", raw)
 	}
@@ -279,7 +265,7 @@ func TestRenderUserMessageEscapesAndFitsWidth(t *testing.T) {
 }
 
 func TestRenderApprovalCardWrapsLongCommands(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	card := style.StripANSI(renderApprovalCard("echo "+strings.Repeat("x", 120), ".", 50))
 	lines := strings.Split(card, "\n")
 	joined := ""
@@ -295,7 +281,7 @@ func TestRenderApprovalCardWrapsLongCommands(t *testing.T) {
 }
 
 func TestRenderModelLineEchoesTheBannerRow(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	banner := style.StripANSI(renderBanner("anthropic:claude-opus-5-5", "high", "~/code", "", 80))
 	for _, width := range []int{20, 50, 200} {
 		line := renderModelLine("anthropic:claude-opus-5-5", "high", width)

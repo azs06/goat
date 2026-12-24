@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/testutil"
 )
 
 // fakeClipboard replaces the clipboard tools: run answers each command, by name and
@@ -42,7 +43,7 @@ func writeScriptTarget(t *testing.T, args []string, data []byte) {
 }
 
 func TestMacClipboardImage(t *testing.T) {
-	png := writeTestPNG(t, "", 6, 6)
+	png := testutil.WritePNG(t, "", 6, 6)
 	calls := fakeClipboard(t, "darwin", func(name string, args []string) ([]byte, error) {
 		writeScriptTarget(t, args, png)
 		return []byte("ok\n"), nil
@@ -51,7 +52,7 @@ func TestMacClipboardImage(t *testing.T) {
 	if err != nil || !bytes.Equal(data, png) || !strings.HasPrefix((*calls)[0], "osascript -e try") || !strings.Contains((*calls)[0], "«class PNGf»") {
 		t.Fatalf("got %d bytes, %v, calls %v", len(data), err, *calls)
 	}
-	entries, _ := os.ReadDir(statePath(t, "images"))
+	entries, _ := os.ReadDir(testutil.StatePath(t, "images"))
 	if len(entries) != 0 {
 		t.Errorf("the temporary file should be gone: %v", entries)
 	}
@@ -63,7 +64,7 @@ func TestMacClipboardImage(t *testing.T) {
 }
 
 func TestWindowsClipboardImage(t *testing.T) {
-	png := writeTestPNG(t, "", 6, 6)
+	png := testutil.WritePNG(t, "", 6, 6)
 	calls := fakeClipboard(t, "windows", func(name string, args []string) ([]byte, error) {
 		writeScriptTarget(t, args, png)
 		return []byte("ok\r\n"), nil
@@ -74,7 +75,7 @@ func TestWindowsClipboardImage(t *testing.T) {
 }
 
 func TestLinuxClipboardImage(t *testing.T) {
-	png := writeTestPNG(t, "", 6, 6)
+	png := testutil.WritePNG(t, "", 6, 6)
 	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
 	calls := fakeClipboard(t, "linux", func(name string, args []string) ([]byte, error) {
 		if args[0] == "--list-types" {
@@ -119,13 +120,13 @@ func TestPreferredImageType(t *testing.T) {
 }
 
 func TestPasteCommandAttachesForTheNextMessage(t *testing.T) {
-	png := writeTestPNG(t, "", 6, 6)
+	png := testutil.WritePNG(t, "", 6, 6)
 	fakeClipboard(t, "darwin", func(name string, args []string) ([]byte, error) {
 		writeScriptTarget(t, args, png)
 		return []byte("ok"), nil
 	})
 	cfg := &config{model: provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}}
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		if err := commandPaste(context.Background(), cfg, nil); err != nil {
 			t.Fatal(err)
 		}
