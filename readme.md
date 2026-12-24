@@ -635,14 +635,14 @@ script makes are shown indented under it as they run.
   and state directory refusals, plan mode, and approval for each `run_bash` command. Each change is
   its own `/undo` step.
 - The script runs in an embedded JavaScript engine ([goja](https://github.com/dop251/goja))
-  with nothing but `goat` and `console`: no file, network, environment or process access,
-  no `require`, no timers. It is plain JavaScript; TypeScript annotations are a syntax
-  error.
+  with nothing but `goat`, `console` and the standard built-ins: no file, network,
+  environment or process access, no `require`, no timers. It is plain JavaScript;
+  TypeScript annotations are a syntax error.
 - A script may make 50 calls and run for 2 minutes; time spent waiting for you to approve
   a command does not count, and each command keeps its own 30-second limit. Ctrl-C stops
   the script. Its result is cut to the same size as any other tool output. `JSON.parse`
   refuses input nested more than 5000 levels deep, and one regular expression match may
-  take at most 2 seconds (one that runs out of time counts as no match).
+  take at most 2 seconds (one that runs out of time throws an error).
 - The engine runs inside goat's own process, so these limits cannot catch everything: a
   script that builds arrays nested about a million deep can overflow the stack and crash
   goat. The session is saved after every round, so `goat -c` picks up where it stopped.

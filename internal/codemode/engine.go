@@ -6,6 +6,7 @@ package codemode
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"runtime/metrics"
@@ -61,14 +62,22 @@ const (
 	// recursing in Go, and input nested deeply enough overflows the goroutine stack,
 	// which kills the process outright.
 	maxJSONDepth = 5000
-	// regexpTimeout bounds one regular expression match. goja hands patterns with
-	// backreferences or lookaround to regexp2, whose backtracking an interrupt cannot
-	// stop; a match that runs out of time is treated as no match.
+	// regexpTimeout bounds one regular expression match. goja hands patterns that Go's
+	// regexp cannot run, such as those with backreferences or lookaround, to regexp2,
+	// whose backtracking an interrupt cannot stop; a match that runs out of time throws
+	// a RangeError.
 	regexpTimeout = 2 * time.Second
 	// stopGrace is how long a stopped script gets to reach its next instruction, where
 	// the interrupt takes effect, before Run returns without it.
 	stopGrace = time.Second
 )
+
+//go:embed clone.js
+var cloneSource string
+
+// cloneProgram evaluates to the structuredClone function. Its file name differs from
+// scriptName, so an error thrown in it is reported at the script's line that called it.
+var cloneProgram = goja.MustCompile("structuredClone", cloneSource, true)
 
 func init() {
 	// goat uses regexp2 v2 only through goja, so this bounds nothing else.
@@ -287,8 +296,9 @@ func (r *run) guard(f func()) (err error) {
 	return nil
 }
 
-// install adds the goat object and console to the global scope, bounds JSON.parse, and
-// keeps the JSON.stringify results are formatted with, before the script can change it.
+// install adds the goat object, console and structuredClone to the global scope, bounds
+// JSON.parse, and keeps the JSON.stringify results are formatted with, before the script
+// can change it.
 func (r *run) install() error {
 	json := r.vm.Get("JSON").ToObject(r.vm)
 	stringify, ok := goja.AssertFunction(json.Get("stringify"))
@@ -312,6 +322,14 @@ func (r *run) install() error {
 			delete(r.unhandled, p)
 		}
 	})
+
+	clone, err := r.vm.RunProgram(cloneProgram)
+	if err != nil {
+		return err
+	}
+	if err := r.vm.Set("structuredClone", clone); err != nil {
+		return err
+	}
 
 	goat := r.vm.NewObject()
 	for _, name := range r.host.Names {
@@ -600,6 +618,10 @@ func (r *run) rejection(reason goja.Value) error {
 	}
 	// A rejected goat call is a GoError; its message already names the tool.
 	message := strings.TrimPrefix(r.printable(reason), "GoError: ")
+	// A regular expression that ran out of time quotes its whole input, however long.
+	if before, _, found := strings.Cut(message, " on input `"); found && strings.HasPrefix(message, "RangeError: match timeout") {
+		message = before + "; simplify the regular expression"
+	}
 	var position string
 	if object, ok := reason.(*goja.Object); ok {
 		_ = r.guard(func() {
