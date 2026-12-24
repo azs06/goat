@@ -5,6 +5,7 @@ import (
 
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/testutil"
 )
 
@@ -75,5 +76,26 @@ func TestStartupSkipsModelsWithoutCredentials(t *testing.T) {
 	t.Setenv("OPENAI_MODEL", "gpt-5.1")
 	if model, _ := startupModel(&history.Session{Model: "anthropic:claude-opus-5-5"}, ""); model != (provider.Model{Provider: provider.OpenAI, ID: "gpt-5.1"}) {
 		t.Fatalf("expected OPENAI_MODEL after skipping the saved Anthropic model, got %v", model)
+	}
+}
+
+func TestConfigFileModelIsADefaultNotAnOverride(t *testing.T) {
+	settingsTest(t)
+	t.Setenv("OPENAI_API_KEY", "sk")
+	t.Setenv("ANTHROPIC_API_KEY", "sk")
+	t.Setenv("GOAT_MODEL", "")
+	t.Setenv("GOAT_EFFORT", "")
+	settings.Startup.Model, settings.Startup.Effort = "anthropic:claude-sonnet-5-5", "high"
+	if model, source := startupModel(&history.Session{Model: "openai:gpt-6-luna"}, ""); model.String() != "openai:gpt-6-luna" || source != "saved session" {
+		t.Fatalf("the saved session should win, got %s from %s", model, source)
+	}
+	if model, source := startupModel(nil, ""); model.String() != "anthropic:claude-sonnet-5-5" || source != "config.json" {
+		t.Fatalf("got %s from %s", model, source)
+	}
+	if effort := startupEffort(&history.Session{Effort: "low"}, ""); effort != "low" {
+		t.Fatalf("got %s", effort)
+	}
+	if effort := startupEffort(nil, ""); effort != "high" {
+		t.Fatalf("got %s", effort)
 	}
 }

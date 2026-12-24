@@ -9,31 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/azs06/goat/internal/history"
-	"github.com/azs06/goat/internal/settings"
 )
-
-func TestConfigFileModelIsADefaultNotAnOverride(t *testing.T) {
-	settingsTest(t)
-	t.Setenv("OPENAI_API_KEY", "sk")
-	t.Setenv("ANTHROPIC_API_KEY", "sk")
-	t.Setenv("GOAT_MODEL", "")
-	t.Setenv("GOAT_EFFORT", "")
-	settings.Startup.Model, settings.Startup.Effort = "anthropic:claude-sonnet-5-5", "high"
-	if model, source := startupModel(&history.Session{Model: "openai:gpt-6-luna"}, ""); model.String() != "openai:gpt-6-luna" || source != "saved session" {
-		t.Fatalf("the saved session should win, got %s from %s", model, source)
-	}
-	if model, source := startupModel(nil, ""); model.String() != "anthropic:claude-sonnet-5-5" || source != "config.json" {
-		t.Fatalf("got %s from %s", model, source)
-	}
-	if effort := startupEffort(&history.Session{Effort: "low"}, ""); effort != "low" {
-		t.Fatalf("got %s", effort)
-	}
-	if effort := startupEffort(nil, ""); effort != "high" {
-		t.Fatalf("got %s", effort)
-	}
-}
 
 func TestProcessUsesTheJSONFiles(t *testing.T) {
 	var gotKey string
