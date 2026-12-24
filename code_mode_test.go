@@ -231,10 +231,3 @@ func TestCodeModeFlagAndEnv(t *testing.T) {
 		t.Error("code mode should be off by default")
 	}
 }
-
-func TestToolListShowsRunCode(t *testing.T) {
-	testutil.WithColor(t, false)
-	if list := renderToolList(); !strings.Contains(list, "Code mode") || !strings.Contains(list, "run_code (code)") {
-		t.Errorf("/tools should list run_code under Code mode:\n%s", list)
-	}
-}

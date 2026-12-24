@@ -1,16 +1,12 @@
 package main
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/testutil"
-	"github.com/azs06/goat/internal/textfmt"
-	"github.com/azs06/goat/internal/tools"
 )
 
 func TestRenderBanner(t *testing.T) {
@@ -117,88 +113,11 @@ func TestRenderApprovalCard(t *testing.T) {
 	}
 }
 
-func TestRenderHelpTable(t *testing.T) {
-	testutil.WithColor(t, false)
-	plain := renderHelpTable()
-	testutil.AssertPlain(t, "help", plain)
-	for _, want := range []string{"Conversation\n  /clear ", "Start a new conversation", "(also /new, /reset)", "Workspace\n  /plan [on|off]"} {
-		if !strings.Contains(plain, want) {
-			t.Errorf("plain help lacks %q:\n%s", want, plain)
-		}
-	}
-
-	// Colored help wraps long descriptions under their column, but says the same.
-	testutil.WithColor(t, true)
-	colored := style.StripANSI(renderHelpTable())
-	if strings.Join(strings.Fields(colored), " ") != strings.Join(strings.Fields(plain), " ") {
-		t.Errorf("colored help differs from plain once unstyled:\n%s", colored)
-	}
-	for _, line := range strings.Split(colored, "\n") {
-		if style.VisibleWidth(line) >= terminalWidth() {
-			t.Errorf("line too wide: %q", line)
-		}
-	}
-}
-
-func TestRenderToolList(t *testing.T) {
-	testutil.WithColor(t, false)
-	plain := renderToolList()
-	testutil.AssertPlain(t, "tool list", plain)
-	for _, spec := range slices.Concat(tools.Specs, tools.AgentSpecs) {
-		if !strings.Contains(plain, spec.Name) {
-			t.Errorf("plain tool list lacks %s", spec.Name)
-		}
-	}
-	for _, want := range []string{"Read-only", "plan mode allows these", "File changes", "Shell", "blocked in plan mode",
-		"read_file (path)\n    Read a file from a relative path in the workspace.\n", "grep_files (path, query)", "run_bash (command)",
-		"Subagents", "plan mode applies to every call they make", "spawn_agent (description, prompt)\n    Start a goat subagent on a task and get back its report.\n"} {
-		if !strings.Contains(plain, want) {
-			t.Errorf("plain tool list lacks %q:\n%s", want, plain)
-		}
-	}
-
-	if strings.Contains(plain, "Set preview=true") {
-		t.Errorf("expected only each description's first sentence:\n%s", plain)
-	}
-
-	// Colored, the summaries wrap but every word survives.
-	testutil.WithColor(t, true)
-	colored := style.StripANSI(renderToolList())
-	flat := strings.Join(strings.Fields(colored), " ")
-	for _, spec := range slices.Concat(tools.Specs, tools.AgentSpecs) {
-		if !strings.Contains(flat, strings.Join(strings.Fields(textfmt.FirstSentence(spec.Description)), " ")) {
-			t.Errorf("colored tool list lost %s's summary:\n%s", spec.Name, colored)
-		}
-	}
-	for _, line := range strings.Split(colored, "\n") {
-		if style.VisibleWidth(line) >= terminalWidth() {
-			t.Errorf("line too wide: %q", line)
-		}
-	}
-}
-
 func TestRenderKeyValues(t *testing.T) {
 	testutil.WithColor(t, false)
 	got := renderKeyValues([][2]string{{"Model:", "x"}, {"Workspace:", "/w"}})
 	if got != "Model:     x\nWorkspace: /w" {
 		t.Errorf("got %q", got)
-	}
-}
-
-func TestRenderModelChoices(t *testing.T) {
-	a := provider.Model{Provider: provider.OpenAI, ID: "gpt-a"}
-	b := provider.Model{Provider: provider.Anthropic, ID: "claude-b"}
-
-	testutil.WithColor(t, false)
-	got := renderModelChoices([]provider.Model{a, b}, b)
-	want := "   1. " + a.String() + "\n*  2. " + b.String()
-	if got != want {
-		t.Errorf("plain listing = %q, want %q", got, want)
-	}
-
-	testutil.WithColor(t, true)
-	if colored := style.StripANSI(renderModelChoices([]provider.Model{a, b}, b)); !strings.Contains(colored, "❯  2. "+b.String()) {
-		t.Errorf("colored listing = %q", colored)
 	}
 }
 

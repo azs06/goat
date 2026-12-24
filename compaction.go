@@ -340,3 +340,19 @@ func completeWithRetry(ctx context.Context, p provider.Provider, model, system, 
 		}
 	}
 }
+
+func commandCompact(ctx context.Context, c *config, args []string) error {
+	provider, err := c.currentProvider()
+	if err != nil {
+		return err
+	}
+
+	next, summary, err := compactConversation(ctx, provider, c.model.ID, strings.Join(args, " "))
+	if err != nil {
+		return err
+	}
+
+	applyCompactedConversation(c, next, summary, "manual")
+	fmt.Println(formatSuccess("Conversation context compacted."))
+	return nil
+}

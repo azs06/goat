@@ -15,6 +15,7 @@ import (
 
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/openai/openai-go/v3/responses"
 )
@@ -968,5 +969,22 @@ func TestSwitchModelWithinOpenCodeGoCarriesOverBetweenAPIs(t *testing.T) {
 	}
 	if cfg.model != (provider.Model{Provider: provider.OpenCodeGo, ID: "minimax-m3"}) || !slices.Equal(fake.Seeded, []string{"minimax-m3"}) {
 		t.Fatalf("expected minimax-m3 to be seeded, got %v (seeded %v)", cfg.model, fake.Seeded)
+	}
+}
+
+func TestRenderModelChoices(t *testing.T) {
+	a := provider.Model{Provider: provider.OpenAI, ID: "gpt-a"}
+	b := provider.Model{Provider: provider.Anthropic, ID: "claude-b"}
+
+	testutil.WithColor(t, false)
+	got := renderModelChoices([]provider.Model{a, b}, b)
+	want := "   1. " + a.String() + "\n*  2. " + b.String()
+	if got != want {
+		t.Errorf("plain listing = %q, want %q", got, want)
+	}
+
+	testutil.WithColor(t, true)
+	if colored := style.StripANSI(renderModelChoices([]provider.Model{a, b}, b)); !strings.Contains(colored, "❯  2. "+b.String()) {
+		t.Errorf("colored listing = %q", colored)
 	}
 }
