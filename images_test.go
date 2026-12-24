@@ -498,3 +498,27 @@ func TestRequestTooLargeIsTreatedAsContextExceeded(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestPasteCommandAttachesForTheNextMessage(t *testing.T) {
+	png := testutil.WritePNG(t, "", 6, 6)
+	chdirForTest(t, t.TempDir())
+	previous := clipboardImageReader
+	clipboardImageReader = func(context.Context) ([]byte, error) { return png, nil }
+	t.Cleanup(func() { clipboardImageReader = previous })
+	cfg := &config{model: provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"}}
+	out := testutil.CaptureStdout(t, func() {
+		if err := commandPaste(context.Background(), cfg, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, "[image 1]") || len(cfg.promptImages) != 1 || !cfg.promptImages[0].always {
+		t.Errorf("got %q %+v", out, cfg.promptImages)
+	}
+	// /paste attaches to the next message even though it does not name the label.
+	if images := takePromptImages(cfg, "what is this?"); len(images) != 1 {
+		t.Errorf("got %v", images)
+	}
+	if label, err := (sessionImages{cfg}).pasteClipboard(); err != nil || label != "[image 2]" || cfg.promptImages[0].always {
+		t.Errorf("Ctrl-V: %q %v", label, err)
+	}
+}

@@ -2,13 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
+	"github.com/azs06/goat/internal/clipboard"
 	"github.com/azs06/goat/internal/images"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
@@ -25,9 +24,6 @@ type promptImage struct {
 	// as /paste does: with the plain line editor the label cannot be typed in for you.
 	always bool
 }
-
-// errNoClipboardImage is reported when the clipboard holds no image.
-var errNoClipboardImage = errors.New("the clipboard holds no image; copy one first, such as a screenshot")
 
 // attachImage keeps data as an image for the next message and returns its label. A
 // model that cannot see images gets none, so the user hears it now rather than after
@@ -64,12 +60,14 @@ func takePromptImages(cfg *config, text string) []provider.Image {
 	return taken
 }
 
+// clipboardImageReader reads the clipboard's image; a variable so tests do not touch the
+// real clipboard.
+var clipboardImageReader = clipboard.ReadImage
+
 // pasteClipboardImage attaches the image on the clipboard, for Ctrl-V in the prompt
 // editor and /paste.
 func pasteClipboardImage(cfg *config, always bool) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), clipboardTimeout)
-	defer cancel()
-	data, err := readClipboardImage(ctx)
+	data, err := clipboardImageReader(context.Background())
 	if err != nil {
 		return "", err
 	}
@@ -137,10 +135,6 @@ func (s sessionImages) attachPasted(text string) (string, bool) {
 	label, err := attachImage(s.cfg, data, false)
 	return label, err == nil
 }
-
-// clipboardTimeout bounds reading the clipboard; a clipboard tool waiting on a display
-// that is not there must not hang the prompt.
-const clipboardTimeout = 5 * time.Second
 
 func commandPaste(ctx context.Context, c *config, args []string) error {
 	label, err := pasteClipboardImage(c, true)

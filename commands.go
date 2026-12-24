@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azs06/goat/internal/gitinfo"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
@@ -486,8 +487,8 @@ func commandStatus(ctx context.Context, c *config, args []string) error {
 	if wd, err := os.Getwd(); err == nil {
 		rows = append(rows, [2]string{"Workspace:", textfmt.DisplayPath(wd)})
 	}
-	if state, ok := readGitState(); ok {
-		rows = append(rows, [2]string{"Git:", state.footerText()})
+	if state, ok := gitinfo.Read(); ok {
+		rows = append(rows, [2]string{"Git:", state.FooterText()})
 	}
 	fmt.Println(renderKeyValues(rows))
 	return nil

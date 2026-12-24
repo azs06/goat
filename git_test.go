@@ -5,23 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/gitinfo"
 	"github.com/azs06/goat/internal/testutil"
 )
-
-func TestGitStateAndContext(t *testing.T) {
-	testutil.GitRepo(t)
-	state, ok := readGitState()
-	if !ok || state.branch != "trunk" || len(state.changed) != 2 {
-		t.Fatalf("got %+v %v", state, ok)
-	}
-	if got := state.footerText(); !strings.Contains(got, "trunk") || !strings.Contains(got, "2 changed") {
-		t.Fatalf("footer %q", got)
-	}
-	context := gitContextText()
-	if !strings.Contains(context, "branch trunk") || !strings.Contains(context, " M a.go") || !strings.Contains(context, "?? new.txt") {
-		t.Fatalf("context %q", context)
-	}
-}
 
 func TestDiffCommand(t *testing.T) {
 	testutil.GitRepo(t)
@@ -37,13 +23,10 @@ func TestDiffCommand(t *testing.T) {
 
 func TestDiffOutsideGit(t *testing.T) {
 	chdirForTest(t, t.TempDir())
-	if _, ok := readGitState(); ok {
+	if gitinfo.ContextText() != "" {
 		t.Skip("the temporary directory is inside a git repository")
 	}
 	if err := commandDiff(context.Background(), &config{}, nil); err == nil {
 		t.Fatal("expected an error outside git")
-	}
-	if gitContextText() != "" {
-		t.Fatal("expected no git context outside git")
 	}
 }

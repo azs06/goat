@@ -2,17 +2,16 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/azs06/goat/internal/clipboard"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/terminal"
@@ -117,27 +116,7 @@ func showLong(ctx context.Context, keys *lineReader, text string) error {
 }
 
 // clipboardWriter copies text; a variable so tests do not touch the real clipboard.
-var clipboardWriter = copyToClipboard
-
-// copyToClipboard uses the platform's clipboard tool, or the OSC 52 escape sequence,
-// which most terminals (also over SSH) turn into a clipboard write.
-func copyToClipboard(text string) (string, error) {
-	for _, tool := range [][]string{{"pbcopy"}, {"wl-copy"}, {"xclip", "-selection", "clipboard"}, {"xsel", "--clipboard", "--input"}, {"clip.exe"}} {
-		if _, err := exec.LookPath(tool[0]); err != nil {
-			continue
-		}
-		cmd := exec.Command(tool[0], tool[1:]...)
-		cmd.Stdin = strings.NewReader(text)
-		if err := cmd.Run(); err == nil {
-			return tool[0], nil
-		}
-	}
-	if !terminal.StdinIsTerminal() {
-		return "", errors.New("no clipboard tool found (pbcopy, wl-copy, xclip, xsel)")
-	}
-	fmt.Print("\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\a")
-	return "the terminal", nil
-}
+var clipboardWriter = clipboard.Copy
 
 // commandCopy copies the latest reply to the clipboard.
 func commandCopy(ctx context.Context, c *config, args []string) error {

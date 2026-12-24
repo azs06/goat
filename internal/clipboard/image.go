@@ -1,4 +1,4 @@
-package main
+package clipboard
 
 import (
 	"bytes"
@@ -9,15 +9,22 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/azs06/goat/internal/images"
 	"github.com/azs06/goat/internal/tools"
 	"github.com/azs06/goat/internal/workspace"
 )
 
-// clipboardRunner runs a clipboard tool and returns its standard output. Tests replace
-// it.
-var clipboardRunner = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+// ErrNoImage is reported when the clipboard holds no image.
+var ErrNoImage = errors.New("the clipboard holds no image; copy one first, such as a screenshot")
+
+// timeout bounds reading the clipboard; a clipboard tool waiting on a display
+// that is not there must not hang the prompt.
+const timeout = 5 * time.Second
+
+// runTool runs a clipboard tool and returns its standard output. Tests replace it.
+var runTool = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -28,26 +35,28 @@ var clipboardRunner = func(ctx context.Context, name string, args ...string) ([]
 	return out, err
 }
 
-// clipboardGOOS is runtime.GOOS; tests set it to try the other platforms.
-var clipboardGOOS = runtime.GOOS
+// goos is runtime.GOOS; tests set it to try the other platforms.
+var goos = runtime.GOOS
 
-// readClipboardImage returns the image on the clipboard, without cgo: through
-// osascript on macOS, wl-paste or xclip on Linux, and PowerShell on Windows. It returns
-// errNoClipboardImage when the clipboard holds something else.
-func readClipboardImage(ctx context.Context) ([]byte, error) {
-	switch clipboardGOOS {
+// ReadImage returns the image on the clipboard, without cgo: through osascript on macOS,
+// wl-paste or xclip on Linux, and PowerShell on Windows. It returns ErrNoImage when the
+// clipboard holds something else.
+func ReadImage(ctx context.Context) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	switch goos {
 	case "darwin":
-		return readMacClipboardImage(ctx)
+		return readMacImage(ctx)
 	case "windows":
-		return readWindowsClipboardImage(ctx)
+		return readWindowsImage(ctx)
 	default:
-		return readUnixClipboardImage(ctx)
+		return readUnixImage(ctx)
 	}
 }
 
-// clipboardTempFile is a private file in goat's state directory for a clipboard tool
+// tempFile is a private file in goat's state directory for a clipboard tool
 // that can only write an image to a file. The caller removes it.
-func clipboardTempFile() (string, error) {
+func tempFile() (string, error) {
 	if _, err := workspace.EnsureStateRoot(); err != nil {
 		return "", err
 	}
@@ -66,10 +75,10 @@ func clipboardTempFile() (string, error) {
 	return file.Name(), nil
 }
 
-// readMacClipboardImage asks AppleScript for the clipboard as PNG, which macOS converts
+// readMacImage asks AppleScript for the clipboard as PNG, which macOS converts
 // any image to, and has it write the data to a file.
-func readMacClipboardImage(ctx context.Context) ([]byte, error) {
-	path, err := clipboardTempFile()
+func readMacImage(ctx context.Context) ([]byte, error) {
+	path, err := tempFile()
 	if err != nil {
 		return nil, err
 	}
@@ -90,19 +99,19 @@ func readMacClipboardImage(ctx context.Context) ([]byte, error) {
 	for _, line := range script {
 		args = append(args, "-e", line)
 	}
-	out, err := clipboardRunner(ctx, "osascript", args...)
+	out, err := runTool(ctx, "osascript", args...)
 	if err != nil {
 		return nil, fmt.Errorf("read the clipboard: %w", err)
 	}
 	if strings.TrimSpace(string(out)) != "ok" {
-		return nil, errNoClipboardImage
+		return nil, ErrNoImage
 	}
-	return readClipboardFile(path)
+	return readImageFile(path)
 }
 
-// readWindowsClipboardImage has PowerShell save the clipboard image as PNG.
-func readWindowsClipboardImage(ctx context.Context) ([]byte, error) {
-	path, err := clipboardTempFile()
+// readWindowsImage has PowerShell save the clipboard image as PNG.
+func readWindowsImage(ctx context.Context) ([]byte, error) {
+	path, err := tempFile()
 	if err != nil {
 		return nil, err
 	}
@@ -113,19 +122,19 @@ func readWindowsClipboardImage(ctx context.Context) ([]byte, error) {
 		"$img = [System.Windows.Forms.Clipboard]::GetImage()",
 		"if ($img) { $img.Save(" + powerShellString(path) + ", [System.Drawing.Imaging.ImageFormat]::Png); 'ok' } else { 'none' }",
 	}, "; ")
-	out, err := clipboardRunner(ctx, "powershell", "-NoProfile", "-STA", "-Command", script)
+	out, err := runTool(ctx, "powershell", "-NoProfile", "-STA", "-Command", script)
 	if err != nil {
 		return nil, fmt.Errorf("read the clipboard: %w", err)
 	}
 	if strings.TrimSpace(string(out)) != "ok" {
-		return nil, errNoClipboardImage
+		return nil, ErrNoImage
 	}
-	return readClipboardFile(path)
+	return readImageFile(path)
 }
 
-// readUnixClipboardImage uses wl-paste under Wayland and xclip under X11, picking the
+// readUnixImage uses wl-paste under Wayland and xclip under X11, picking the
 // first image type the clipboard offers.
-func readUnixClipboardImage(ctx context.Context) ([]byte, error) {
+func readUnixImage(ctx context.Context) ([]byte, error) {
 	type tool struct {
 		name      string
 		listTypes []string
@@ -140,7 +149,7 @@ func readUnixClipboardImage(ctx context.Context) ([]byte, error) {
 
 	var firstErr error
 	for _, candidate := range candidates {
-		list, err := clipboardRunner(ctx, candidate.name, candidate.listTypes...)
+		list, err := runTool(ctx, candidate.name, candidate.listTypes...)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -149,14 +158,14 @@ func readUnixClipboardImage(ctx context.Context) ([]byte, error) {
 		}
 		mediaType := preferredImageType(strings.Fields(string(list)))
 		if mediaType == "" {
-			return nil, errNoClipboardImage
+			return nil, ErrNoImage
 		}
-		data, err := clipboardRunner(ctx, candidate.name, candidate.read(mediaType)...)
+		data, err := runTool(ctx, candidate.name, candidate.read(mediaType)...)
 		if err != nil {
 			return nil, fmt.Errorf("read the clipboard: %w", err)
 		}
 		if len(data) == 0 {
-			return nil, errNoClipboardImage
+			return nil, ErrNoImage
 		}
 		return data, nil
 	}
@@ -184,13 +193,14 @@ func preferredImageType(types []string) string {
 	return ""
 }
 
-func readClipboardFile(path string) ([]byte, error) {
+// readImageFile returns the image a clipboard tool wrote to path.
+func readImageFile(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read the clipboard image: %w", err)
 	}
 	if len(data) == 0 || images.MediaType(data) == "" {
-		return nil, errNoClipboardImage
+		return nil, ErrNoImage
 	}
 	return data, nil
 }

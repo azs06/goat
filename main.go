@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/azs06/goat/internal/gitinfo"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
@@ -737,8 +738,8 @@ func printWelcome(cfg *config) {
 func printBanner(cfg *config) {
 	cwd, _ := os.Getwd()
 	git := ""
-	if state, ok := readGitState(); ok {
-		git = state.footerText()
+	if state, ok := gitinfo.Read(); ok {
+		git = state.FooterText()
 	}
 	fmt.Println(renderBanner(cfg.model.String(), string(cfg.reasoningEffort), textfmt.DisplayPath(cwd), git, terminalWidth()))
 }
@@ -767,8 +768,8 @@ func footerParts(cfg *config) []string {
 	if pending := pendingShellFooterPart(cfg); pending != "" {
 		parts = append(parts, pending)
 	}
-	if state, ok := readGitState(); ok {
-		parts = append(parts, state.footerText())
+	if state, ok := gitinfo.Read(); ok {
+		parts = append(parts, state.FooterText())
 	}
 	var cache string
 	if !cfg.conversation.conversation.IsEmpty() {

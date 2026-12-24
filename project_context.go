@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/azs06/goat/internal/gitinfo"
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/skills"
 	"github.com/azs06/goat/internal/workspace"
@@ -75,7 +76,7 @@ func projectInstructionsText() string {
 	if list := skillsListText(); list != "" {
 		b.WriteString(list)
 	}
-	if git := gitContextText(); git != "" {
+	if git := gitinfo.ContextText(); git != "" {
 		fmt.Fprintf(&b, "\n<workspace>\n%s</workspace>\n", git)
 	}
 	return b.String()
