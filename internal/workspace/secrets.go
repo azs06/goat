@@ -1,6 +1,8 @@
 package workspace
 
 import (
+	"fmt"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -88,4 +90,31 @@ func CommandEnvironment(environ []string) []string {
 // commands run without asking, since run_bash changes are not snapshotted.
 func MentionsStateDir(command string) bool {
 	return strings.Contains(strings.ToLower(command), strings.ToLower(StateDirName))
+}
+
+// IsSecretFileName reports a file name, such as .env, that file tools refuse because it
+// may hold secrets.
+func IsSecretFileName(name string) bool { return isSecretFileName(name) }
+
+// isSecretFileName reports files that conventionally hold credentials, such as a
+// project's .env. File tools refuse them, so their contents never
+// reach the model without the user running a command for it. Templates meant to be
+// shared (.env.example and the like) stay readable.
+func isSecretFileName(name string) bool {
+	lower := strings.ToLower(strings.TrimRight(name, ". "))
+	if lower == ".envrc" || lower == ".env" {
+		return true
+	}
+	if !strings.HasPrefix(lower, ".env.") {
+		return false
+	}
+	switch strings.TrimPrefix(lower, ".env.") {
+	case "example", "sample", "template", "dist", "defaults":
+		return false
+	}
+	return true
+}
+
+func errSecretFile(relPath string) error {
+	return fmt.Errorf("%s may hold credentials, so file tools do not open it; ask the user if its contents are needed", filepath.ToSlash(relPath))
 }

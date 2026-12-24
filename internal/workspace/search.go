@@ -3,12 +3,15 @@ package workspace
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -179,4 +182,339 @@ func ReadFileLines(filePath string, offset, limit int) (text string, first, last
 		return "", 0, 0, total, fmt.Errorf("%s has %d line(s); offset %d is past the end", filepath.Clean(filePath), total, offset)
 	}
 	return strings.TrimSuffix(b.String(), "\n"), first, last, total, nil
+}
+
+const defaultFindLimit = 200
+
+const defaultGrepLimit = 100
+
+const defaultTreeLimit = 200
+
+const maxSearchFileSize = 1 << 20
+
+var errSearchLimitReached = errors.New("search limit reached")
+
+func shouldSkipDir(name string) bool {
+	return name == ".git" || IsStateDirName(name)
+}
+
+// skipUnreadable lets a recursive search continue past entries it cannot read, such as
+// directories without permission. Only a failure on the search root is an error.
+func skipUnreadable(path, root string, d fs.DirEntry, walkErr error) error {
+	if path == root {
+		return walkErr
+	}
+	if d != nil && d.IsDir() {
+		return filepath.SkipDir
+	}
+	return nil
+}
+
+// ReadDir lists a workspace directory's entries, directories marked with a trailing
+// slash.
+func ReadDir(dirPath string) ([]string, error) {
+	resolvedPath, _, err := ResolvePath(dirPath)
+	if err != nil {
+		return nil, err
+	}
+
+	entries, err := os.ReadDir(resolvedPath)
+	if err != nil {
+		return nil, err
+	}
+
+	var names []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() {
+			name += "/"
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// TreeDir lists a directory tree up to limit entries and reports whether it stopped
+// at the limit.
+func TreeDir(rootPath string, limit int) ([]string, bool, error) {
+	if limit <= 0 {
+		limit = defaultTreeLimit
+	}
+
+	resolvedRoot, relRoot, err := ResolvePath(rootPath)
+	if err != nil {
+		return nil, false, err
+	}
+
+	info, err := os.Stat(resolvedRoot)
+	if err != nil {
+		return nil, false, err
+	}
+	if !info.IsDir() {
+		return nil, false, fmt.Errorf("%s is not a directory", filepath.Clean(rootPath))
+	}
+
+	rootLabel := filepath.ToSlash(relRoot)
+	if rootLabel == "." {
+		rootLabel = "."
+	}
+	lines := []string{rootLabel + "/"}
+	truncated := false
+
+	ignore := loadIgnoreFilter()
+	var walk func(string, string) error
+	walk = func(dirPath, prefix string) error {
+		entries, err := os.ReadDir(dirPath)
+		if err != nil {
+			return err
+		}
+
+		filtered := make([]os.DirEntry, 0, len(entries))
+		for _, entry := range entries {
+			if entry.IsDir() && (shouldSkipDir(entry.Name()) || inProtectedDir(filepath.Join(dirPath, entry.Name()))) {
+				continue
+			}
+			if rel, err := workspaceRelativePath(filepath.Join(dirPath, entry.Name())); err == nil && ignore.ignored(rel, entry.IsDir()) {
+				continue
+			}
+			filtered = append(filtered, entry)
+		}
+		sort.Slice(filtered, func(i, j int) bool {
+			return filtered[i].Name() < filtered[j].Name()
+		})
+
+		for i, entry := range filtered {
+			connector := "├── "
+			nextPrefix := prefix + "│   "
+			if i == len(filtered)-1 {
+				connector = "└── "
+				nextPrefix = prefix + "    "
+			}
+
+			name := entry.Name()
+			if entry.IsDir() {
+				name += "/"
+			}
+			lines = append(lines, prefix+connector+name)
+			if len(lines) >= limit {
+				truncated = true
+				return errSearchLimitReached
+			}
+			if entry.IsDir() {
+				line := len(lines) - 1
+				if err := walk(filepath.Join(dirPath, entry.Name()), nextPrefix); errors.Is(err, errSearchLimitReached) {
+					return err
+				} else if err != nil {
+					// Keep listing the rest of the tree past directories that cannot be read.
+					lines[line] += " [unreadable]"
+				}
+			}
+		}
+
+		return nil
+	}
+
+	err = walk(resolvedRoot, "")
+	if errors.Is(err, errSearchLimitReached) {
+		err = nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+
+	return lines, truncated, nil
+}
+
+func hasGlobMeta(pattern string) bool {
+	return strings.ContainsAny(pattern, "*?[")
+}
+
+func matchesPattern(pattern, fileName, relPath string) bool {
+	pattern = strings.TrimSpace(pattern)
+	if pattern == "" {
+		return true
+	}
+
+	candidates := []string{fileName, relPath, filepath.ToSlash(relPath)}
+	for _, candidate := range candidates {
+		matched, err := filepath.Match(pattern, candidate)
+		if err == nil && matched {
+			return true
+		}
+	}
+
+	if !hasGlobMeta(pattern) {
+		normalizedPattern := strings.ToLower(pattern)
+		for _, candidate := range candidates {
+			if strings.Contains(strings.ToLower(candidate), normalizedPattern) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// FindFiles finds files by name; unless includeIgnored is set, files .gitignore
+// excludes are skipped.
+func FindFiles(rootPath, pattern string, limit int, includeIgnored bool) ([]string, bool, error) {
+	if limit <= 0 {
+		limit = defaultFindLimit
+	}
+
+	resolvedRoot, _, err := ResolvePath(rootPath)
+	if err != nil {
+		return nil, false, err
+	}
+
+	var ignore *ignoreFilter
+	if !includeIgnored {
+		ignore = loadIgnoreFilter()
+	}
+	var matches []string
+	err = filepath.WalkDir(resolvedRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return skipUnreadable(path, resolvedRoot, d, walkErr)
+		}
+		relPath, err := workspaceRelativePath(path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if shouldSkipDir(d.Name()) || (path != resolvedRoot && ignore.ignored(relPath, true)) || inProtectedDir(path) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if ignore.ignored(relPath, false) {
+			return nil
+		}
+		if !matchesPattern(pattern, d.Name(), relPath) {
+			return nil
+		}
+
+		matches = append(matches, relPath)
+		if len(matches) >= limit {
+			return errSearchLimitReached
+		}
+		return nil
+	})
+
+	truncated := false
+	if errors.Is(err, errSearchLimitReached) {
+		truncated = true
+		err = nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+
+	sort.Strings(matches)
+	return matches, truncated, nil
+}
+
+// GrepOptions configures GrepFiles.
+type GrepOptions struct {
+	Query          string
+	CaseSensitive  bool
+	Regex          bool   // Query is a Go regular expression rather than plain text.
+	Glob           string // Limits the files searched, such as *.go or cmd/*.go.
+	IncludeIgnored bool   // Also search files .gitignore excludes.
+	Limit          int    // Maximum matches; zero means the default.
+}
+
+// GrepFiles searches file contents line by line. Unless IncludeIgnored is set,
+// files .gitignore excludes are skipped.
+func GrepFiles(rootPath string, opts GrepOptions) ([]string, bool, error) {
+	query := strings.TrimSpace(opts.Query)
+	if query == "" {
+		return nil, false, fmt.Errorf("missing query")
+	}
+	limit := opts.Limit
+	if limit <= 0 {
+		limit = defaultGrepLimit
+	}
+
+	resolvedRoot, _, err := ResolvePath(rootPath)
+	if err != nil {
+		return nil, false, err
+	}
+	matchLine, err := lineMatcher(query, opts.Regex, opts.CaseSensitive)
+	if err != nil {
+		return nil, false, err
+	}
+	var ignore *ignoreFilter
+	if !opts.IncludeIgnored {
+		ignore = loadIgnoreFilter()
+	}
+
+	var matches []string
+	err = filepath.WalkDir(resolvedRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return skipUnreadable(path, resolvedRoot, d, walkErr)
+		}
+		relPath, err := workspaceRelativePath(path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if shouldSkipDir(d.Name()) || (path != resolvedRoot && ignore.ignored(relPath, true)) || inProtectedDir(path) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if ignore.ignored(relPath, false) || !matchesGlob(opts.Glob, relPath) {
+			return nil
+		}
+
+		// Symlinks may point outside the workspace, so their targets are not searched,
+		// and files holding credentials are never shown.
+		if d.Type()&fs.ModeSymlink != 0 || isSecretFileName(d.Name()) {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		if !info.Mode().IsRegular() || info.Size() > maxSearchFileSize {
+			return nil
+		}
+
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		if bytes.IndexByte(data, 0) >= 0 {
+			return nil
+		}
+
+		scanner := bufio.NewScanner(bytes.NewReader(data))
+		scanner.Buffer(make([]byte, 1024), maxSearchFileSize)
+		lineNumber := 0
+		for scanner.Scan() {
+			lineNumber++
+			line := scanner.Text()
+			if !matchLine(line) {
+				continue
+			}
+
+			matches = append(matches, fmt.Sprintf("%s:%d:%s", relPath, lineNumber, line))
+			if len(matches) >= limit {
+				return errSearchLimitReached
+			}
+		}
+		return nil
+	})
+
+	truncated := false
+	if errors.Is(err, errSearchLimitReached) {
+		truncated = true
+		err = nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+
+	return matches, truncated, nil
 }
