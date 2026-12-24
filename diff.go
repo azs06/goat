@@ -9,6 +9,7 @@ import (
 	"github.com/azs06/goat/internal/gitinfo"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // commandDiff shows the uncommitted changes: a summary, then the diff, through the
@@ -19,7 +20,7 @@ func commandDiff(ctx context.Context, c *config, args []string) error {
 		return errors.New("the workspace is not a git repository")
 	}
 	if len(state.Changed) == 0 {
-		fmt.Println(formatNotice("No uncommitted changes on " + state.Branch + "."))
+		fmt.Println(ui.FormatNotice("No uncommitted changes on " + state.Branch + "."))
 		return nil
 	}
 	diff := gitinfo.Diff(len(args) > 0 && (args[0] == "staged" || args[0] == "--staged" || args[0] == "cached"))
@@ -32,8 +33,8 @@ func commandDiff(ctx context.Context, c *config, args []string) error {
 	if strings.TrimSpace(diff) != "" {
 		b.WriteString("\n")
 		for _, line := range strings.Split(strings.TrimRight(diff, "\n"), "\n") {
-			b.WriteString(renderGitDiffLine(textfmt.EscapeControls(line)) + "\n")
+			b.WriteString(ui.RenderDiffLine(textfmt.EscapeControls(line)) + "\n")
 		}
 	}
-	return showLong(ctx, c.keys(), strings.TrimRight(b.String(), "\n"))
+	return ui.ShowLong(ctx, c.keys(), strings.TrimRight(b.String(), "\n"))
 }

@@ -1,4 +1,4 @@
-package main
+package ui
 
 import (
 	"context"
@@ -11,38 +11,39 @@ import (
 	"github.com/azs06/goat/internal/terminal"
 )
 
-// selectOption is one entry of an interactive list.
-type selectOption struct {
-	label string
-	// hint is shown dimmed after the label.
-	hint string
-	// group, when it differs from the previous entry's, is shown as a heading above it.
-	group string
-	// current marks the value in use now.
-	current bool
-	// disabled options are listed but cannot be picked; the cursor passes over them.
-	disabled bool
+// Option is one entry of an interactive list.
+type Option struct {
+	Label string
+	// Hint is shown dimmed after the label.
+	Hint string
+	// Group, when it differs from the previous entry's, is shown as a heading above it.
+	Group string
+	// Current marks the value in use now.
+	Current bool
+	// Disabled options are listed but cannot be picked; the cursor passes over them.
+	Disabled bool
 }
 
 // labelText is the label as listed, with the marker of the value in use.
-func (o selectOption) labelText() string {
-	if o.current {
-		return o.label + " " + style.Glyphs().Dot + " current"
+func (o Option) labelText() string {
+	if o.Current {
+		return o.Label + " " + style.Glyphs().Dot + " current"
 	}
-	return o.label
+	return o.Label
 }
 
 // selector is the state of an interactive list: Up/Down move, typing filters, Enter
 // picks and Esc cancels.
 type selector struct {
 	title    string
-	options  []selectOption
+	options  []Option
 	filter   []rune
 	selected int // index into visible()
 	// rows is how many lines the list took up when last drawn.
 	rows int
 }
 
+// maxSelectorRows is how many options show at once; the list scrolls past it.
 const maxSelectorRows = 10
 
 // visible returns the indexes of the options matching the filter.
@@ -50,7 +51,7 @@ func (s *selector) visible() []int {
 	query := strings.ToLower(string(s.filter))
 	var shown []int
 	for i, option := range s.options {
-		if query == "" || strings.Contains(strings.ToLower(option.label+" "+option.group+" "+option.hint), query) {
+		if query == "" || strings.Contains(strings.ToLower(option.Label+" "+option.Group+" "+option.Hint), query) {
 			shown = append(shown, i)
 		}
 	}
@@ -63,7 +64,7 @@ func (s *selector) handleKey(key string) (done bool, chosen int) {
 	shown := s.visible()
 	switch key {
 	case "\r", "\n":
-		if len(shown) == 0 || s.options[shown[s.selected]].disabled {
+		if len(shown) == 0 || s.options[shown[s.selected]].Disabled {
 			return false, -1
 		}
 		return true, shown[s.selected]
@@ -99,7 +100,7 @@ func (s *selector) handleKey(key string) (done bool, chosen int) {
 func (s *selector) move(shown []int, from, step int) {
 	for i := 1; i <= len(shown); i++ {
 		next := ((from+step*i)%len(shown) + len(shown)) % len(shown)
-		if !s.options[shown[next]].disabled {
+		if !s.options[shown[next]].Disabled {
 			s.selected = next
 			return
 		}
@@ -131,7 +132,7 @@ func (s *selector) render(width int) string {
 	}
 	group := ""
 	if start > 0 {
-		group = s.options[shown[start-1]].group
+		group = s.options[shown[start-1]].Group
 	}
 	available := max(width-1, 20)
 	labelWidth := 0
@@ -140,21 +141,21 @@ func (s *selector) render(width int) string {
 	}
 	for i := start; i < end; i++ {
 		option := s.options[shown[i]]
-		if option.group != "" && option.group != group {
-			lines = append(lines, style.Subtle.Render("  "+option.group))
+		if option.Group != "" && option.Group != group {
+			lines = append(lines, style.Subtle.Render("  "+option.Group))
 		}
-		group = option.group
+		group = option.Group
 		marker := "  "
 		if i == s.selected {
 			marker = style.Glyphs().Prompt + " "
 		}
 		head := marker + style.PadRight(option.labelText(), labelWidth)
 		hint := ""
-		if option.hint != "" {
-			hint = style.TruncateToWidth("  "+option.hint, available-style.VisibleWidth(head))
+		if option.Hint != "" {
+			hint = style.TruncateToWidth("  "+option.Hint, available-style.VisibleWidth(head))
 		}
 		head = style.TruncateToWidth(head, available)
-		if option.disabled {
+		if option.Disabled {
 			lines = append(lines, style.Subtle.Render(head+hint))
 			continue
 		}
@@ -184,31 +185,31 @@ func (s *selector) clear() string {
 	return fmt.Sprintf("\x1b[%dA\r\x1b[J", s.rows-1)
 }
 
-var errSelectorUnavailable = errors.New("interactive selection needs a color terminal")
+// ErrSelectorUnavailable is what Select returns when it cannot show a list.
+var ErrSelectorUnavailable = errors.New("interactive selection needs a color terminal")
 
-// selectOptionInteractive shows options and returns the index picked, or -1 when the
-// user cancelled. It needs an interactive color terminal; without one, or with nil
-// keys, it returns errSelectorUnavailable and the caller falls back to a typed answer.
-func selectOptionInteractive(ctx context.Context, keys *lineReader, title string, options []selectOption) (int, error) {
+// Select shows options and returns the index picked, or -1 when the user cancelled. It needs an interactive color terminal; without one, or with nil
+// keys, it returns ErrSelectorUnavailable and the caller falls back to a typed answer.
+func Select(ctx context.Context, keys *LineReader, title string, options []Option) (int, error) {
 	if keys == nil || !style.Enabled() {
-		return -1, errSelectorUnavailable
+		return -1, ErrSelectorUnavailable
 	}
-	resume := suspendInputGuard()
+	resume := SuspendInputGuard()
 	defer resume()
 	restore, err := terminal.EnterCbreak()
 	if err != nil {
-		return -1, errSelectorUnavailable
+		return -1, ErrSelectorUnavailable
 	}
 	defer restore()
 
 	s := &selector{title: title, options: options}
 	s.move(s.visible(), -1, 1)
 	for i, option := range options {
-		if option.current && !option.disabled {
+		if option.Current && !option.Disabled {
 			s.selected = i
 		}
 	}
-	width := terminalWidth()
+	width := TerminalWidth()
 	fmt.Print(s.render(width))
 	for {
 		key, err := keys.readKey(ctx)

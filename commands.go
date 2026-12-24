@@ -13,6 +13,7 @@ import (
 	"github.com/azs06/goat/internal/skills"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -23,7 +24,7 @@ var commandWordPattern = regexp.MustCompile(`^/[a-z]+$`)
 
 // cliCommand is a slash command and what it runs.
 type cliCommand struct {
-	slashCommand
+	ui.Command
 	callback func(ctx context.Context, c *config, args []string) error
 }
 
@@ -35,42 +36,42 @@ var (
 
 func init() {
 	list := []*cliCommand{
-		{slashCommand{name: "agents", usage: "/agents [id|log id|stop id|dismiss id]", description: "List the subagents; attach to one to watch it and send it messages (ctrl-g); works while goat is busy", aliases: []string{"tasks"}}, commandAgents},
-		{slashCommand{name: "approve", usage: "/approve [on|off]", description: "Show or change whether run_bash commands run without asking"}, commandApprove},
-		{slashCommand{name: "clear", usage: "/clear", description: "Start a new conversation (the old one is kept for /resume)", aliases: []string{"new", "reset"}}, commandClear},
-		{slashCommand{name: "ps", usage: "/ps [stop n|all]", description: "List the commands goat left running in the background, such as a dev server, and stop them", aliases: []string{"jobs"}}, commandProcesses},
-		{slashCommand{name: "plan", usage: "/plan [on|off]", description: "Toggle plan mode: goat reads and plans but changes nothing"}, commandPlan},
-		{slashCommand{name: "codemode", usage: "/codemode [on|off]", description: "Toggle code mode: goat can batch tool calls in one run_code script"}, commandCodeMode},
-		{slashCommand{name: "diff", usage: "/diff [staged]", description: "Show the uncommitted changes in the workspace's git repository"}, commandDiff},
-		{slashCommand{name: "copy", usage: "/copy", description: "Copy the last reply to the clipboard"}, commandCopy},
-		{slashCommand{name: "export", usage: "/export [file]", description: "Write the conversation to a Markdown file"}, commandExport},
-		{slashCommand{name: "paste", usage: "/paste", description: "Attach the image on the clipboard to your next message (ctrl-v at the prompt)"}, commandPaste},
-		{slashCommand{name: "output", usage: "/output [n]", description: "Show a tool call's full output (n=1 is the latest)"}, commandOutput},
-		{slashCommand{name: "compact", usage: "/compact [focus]", description: "Summarize the conversation into a fresh, smaller context"}, commandCompact},
-		{slashCommand{name: "effort", usage: "/effort [level]", description: "Pick how much the model reasons, or set a level"}, commandEffort},
-		{slashCommand{name: "exit", usage: "/exit", description: "Exit the Goat", aliases: []string{"quit"}}, commandExit},
-		{slashCommand{name: "help", usage: "/help", description: "List the commands and keys"}, commandHelp},
-		{slashCommand{name: "history", usage: "/history", description: "Show the conversation history path"}, commandHistory},
-		{slashCommand{name: "login", usage: "/login [provider]", description: "Save a provider's API key to auth.json and start using it", aliases: []string{"auth"}}, commandLogin},
-		{slashCommand{name: "model", usage: "/model [name|list]", description: "Pick the model, or switch to one by name"}, commandModel},
-		{slashCommand{name: "resume", usage: "/resume", description: "Swap back to the previous conversation"}, commandResume},
-		{slashCommand{name: "retry", usage: "/retry", description: "Send the last prompt again"}, commandRetry},
-		{slashCommand{name: "skill", usage: "/skill <name> [request]", description: "Load a skill and send the request with it"}, commandSkill},
-		{slashCommand{name: "skills", usage: "/skills", description: "List the skills goat can load"}, commandSkills},
-		{slashCommand{name: "status", usage: "/status", description: "Show the model, providers, context size and settings"}, commandStatus},
-		{slashCommand{name: "theme", usage: "/theme [name]", description: "Pick the theme, or switch to a built-in one such as one-dark (saved in config.json)"}, commandTheme},
-		{slashCommand{name: "tools", usage: "/tools", description: "List available tools"}, commandTools},
-		{slashCommand{name: "undo", usage: "/undo [preview|skip]", description: "Undo the latest file change (/undo skip gives up on one that cannot be restored)"}, commandUndo},
-		{slashCommand{name: "verify", usage: "/verify [command|run|off]", description: "Show or set the command goat runs to check a turn's changes (saved in config.json)"}, commandVerify},
+		{ui.Command{Name: "agents", Usage: "/agents [id|log id|stop id|dismiss id]", Description: "List the subagents; attach to one to watch it and send it messages (ctrl-g); works while goat is busy", Aliases: []string{"tasks"}}, commandAgents},
+		{ui.Command{Name: "approve", Usage: "/approve [on|off]", Description: "Show or change whether run_bash commands run without asking"}, commandApprove},
+		{ui.Command{Name: "clear", Usage: "/clear", Description: "Start a new conversation (the old one is kept for /resume)", Aliases: []string{"new", "reset"}}, commandClear},
+		{ui.Command{Name: "ps", Usage: "/ps [stop n|all]", Description: "List the commands goat left running in the background, such as a dev server, and stop them", Aliases: []string{"jobs"}}, commandProcesses},
+		{ui.Command{Name: "plan", Usage: "/plan [on|off]", Description: "Toggle plan mode: goat reads and plans but changes nothing"}, commandPlan},
+		{ui.Command{Name: "codemode", Usage: "/codemode [on|off]", Description: "Toggle code mode: goat can batch tool calls in one run_code script"}, commandCodeMode},
+		{ui.Command{Name: "diff", Usage: "/diff [staged]", Description: "Show the uncommitted changes in the workspace's git repository"}, commandDiff},
+		{ui.Command{Name: "copy", Usage: "/copy", Description: "Copy the last reply to the clipboard"}, commandCopy},
+		{ui.Command{Name: "export", Usage: "/export [file]", Description: "Write the conversation to a Markdown file"}, commandExport},
+		{ui.Command{Name: "paste", Usage: "/paste", Description: "Attach the image on the clipboard to your next message (ctrl-v at the prompt)"}, commandPaste},
+		{ui.Command{Name: "output", Usage: "/output [n]", Description: "Show a tool call's full output (n=1 is the latest)"}, commandOutput},
+		{ui.Command{Name: "compact", Usage: "/compact [focus]", Description: "Summarize the conversation into a fresh, smaller context"}, commandCompact},
+		{ui.Command{Name: "effort", Usage: "/effort [level]", Description: "Pick how much the model reasons, or set a level"}, commandEffort},
+		{ui.Command{Name: "exit", Usage: "/exit", Description: "Exit the Goat", Aliases: []string{"quit"}}, commandExit},
+		{ui.Command{Name: "help", Usage: "/help", Description: "List the commands and keys"}, commandHelp},
+		{ui.Command{Name: "history", Usage: "/history", Description: "Show the conversation history path"}, commandHistory},
+		{ui.Command{Name: "login", Usage: "/login [provider]", Description: "Save a provider's API key to auth.json and start using it", Aliases: []string{"auth"}}, commandLogin},
+		{ui.Command{Name: "model", Usage: "/model [name|list]", Description: "Pick the model, or switch to one by name"}, commandModel},
+		{ui.Command{Name: "resume", Usage: "/resume", Description: "Swap back to the previous conversation"}, commandResume},
+		{ui.Command{Name: "retry", Usage: "/retry", Description: "Send the last prompt again"}, commandRetry},
+		{ui.Command{Name: "skill", Usage: "/skill <name> [request]", Description: "Load a skill and send the request with it"}, commandSkill},
+		{ui.Command{Name: "skills", Usage: "/skills", Description: "List the skills goat can load"}, commandSkills},
+		{ui.Command{Name: "status", Usage: "/status", Description: "Show the model, providers, context size and settings"}, commandStatus},
+		{ui.Command{Name: "theme", Usage: "/theme [name]", Description: "Pick the theme, or switch to a built-in one such as one-dark (saved in config.json)"}, commandTheme},
+		{ui.Command{Name: "tools", Usage: "/tools", Description: "List available tools"}, commandTools},
+		{ui.Command{Name: "undo", Usage: "/undo [preview|skip]", Description: "Undo the latest file change (/undo skip gives up on one that cannot be restored)"}, commandUndo},
+		{ui.Command{Name: "verify", Usage: "/verify [command|run|off]", Description: "Show or set the command goat runs to check a turn's changes (saved in config.json)"}, commandVerify},
 	}
 
 	commands = map[string]*cliCommand{}
 	commandAliases = map[string]string{}
 	for _, cmd := range list {
-		commands[cmd.name] = cmd
-		slashCommands[cmd.name] = cmd.slashCommand
-		for _, alias := range cmd.aliases {
-			commandAliases[alias] = cmd.name
+		commands[cmd.Name] = cmd
+		ui.Commands[cmd.Name] = cmd.Command
+		for _, alias := range cmd.Aliases {
+			commandAliases[alias] = cmd.Name
 		}
 	}
 }
@@ -139,7 +140,7 @@ func commandUndo(ctx context.Context, c *config, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(formatSuccess(message))
+	fmt.Println(ui.FormatSuccess(message))
 	return nil
 }
 
@@ -150,13 +151,13 @@ func commandHistory(ctx context.Context, c *config, args []string) error {
 	}
 
 	if info, err := os.Stat(resolvedPath); err == nil {
-		fmt.Println(renderKeyValues([][2]string{{"Conversation history:", fmt.Sprintf("%s %s", textfmt.DisplayPath(relPath), style.Muted.Render(fmt.Sprintf("(%d bytes)", info.Size())))}}))
+		fmt.Println(ui.RenderKeyValues([][2]string{{"Conversation history:", fmt.Sprintf("%s %s", textfmt.DisplayPath(relPath), style.Muted.Render(fmt.Sprintf("(%d bytes)", info.Size())))}}))
 		return nil
 	} else if !os.IsNotExist(err) {
 		return err
 	}
 
-	fmt.Println(renderKeyValues([][2]string{{"Conversation history:", textfmt.DisplayPath(relPath) + " " + style.Muted.Render("(not created yet)")}}))
+	fmt.Println(ui.RenderKeyValues([][2]string{{"Conversation history:", textfmt.DisplayPath(relPath) + " " + style.Muted.Render("(not created yet)")}}))
 	return nil
 }
 
@@ -164,7 +165,7 @@ func commandRetry(ctx context.Context, c *config, args []string) error {
 	if strings.TrimSpace(c.lastPrompt) == "" {
 		return fmt.Errorf("there is no earlier prompt to retry")
 	}
-	fmt.Println(formatNotice("Retrying: " + textfmt.Truncate(c.lastPrompt, 120)))
+	fmt.Println(ui.FormatNotice("Retrying: " + textfmt.Truncate(c.lastPrompt, 120)))
 	// The images that went with it go again.
 	return runPromptWithImages(ctx, c, c.lastPrompt, c.lastImages)
 }
@@ -176,25 +177,25 @@ func commandApprove(ctx context.Context, c *config, args []string) error {
 	if len(args) > 0 {
 		switch strings.ToLower(args[0]) {
 		case "on", "yes", "true":
-			c.approver.autoApprove.Store(true)
-			c.approver.sessionAutoApprove.Store(true)
+			c.approver.AutoApprove.Store(true)
+			c.approver.SessionAutoApprove.Store(true)
 		case "off", "no", "false":
-			c.approver.autoApprove.Store(false)
-			c.approver.sessionAutoApprove.Store(false)
+			c.approver.AutoApprove.Store(false)
+			c.approver.SessionAutoApprove.Store(false)
 			// Asking again covers the subagents' commands too.
 			c.agents.forgetAlways()
 		default:
 			return fmt.Errorf("use /approve on or /approve off")
 		}
 	}
-	if c.approver.autoApprove.Load() {
+	if c.approver.AutoApprove.Load() {
 		message := "run_bash commands run without asking "
 		if style.Enabled() {
-			message = formatWarning(message)
+			message = ui.FormatWarning(message)
 		}
 		fmt.Println(message + style.Muted.Render("(/approve off to ask again)."))
 	} else {
-		fmt.Println(formatSuccess("run_bash asks before every command ") + style.Muted.Render("(/approve on to stop asking for this session)."))
+		fmt.Println(ui.FormatSuccess("run_bash asks before every command ") + style.Muted.Render("(/approve on to stop asking for this session)."))
 	}
 	return nil
 }
@@ -202,12 +203,12 @@ func commandApprove(ctx context.Context, c *config, args []string) error {
 // pickModel resolves a number from the last listing, or a model name.
 // commandArgumentCompletions suggests values for the first argument of /effort, /model,
 // /approve and /undo in the command menu.
-func commandArgumentCompletions(c *config) func(command, partial string) []completion {
-	return func(command, partial string) []completion {
-		var items []completion
+func commandArgumentCompletions(c *config) func(command, partial string) []ui.Completion {
+	return func(command, partial string) []ui.Completion {
+		var items []ui.Completion
 		add := func(value, description string) {
 			if strings.HasPrefix(strings.ToLower(value), strings.ToLower(partial)) {
-				items = append(items, completion{display: value, description: description, text: "/" + command + " " + value, argument: true})
+				items = append(items, ui.Completion{Display: value, Description: description, Text: "/" + command + " " + value, Argument: true})
 			}
 		}
 		switch command {
@@ -218,11 +219,11 @@ func commandArgumentCompletions(c *config) func(command, partial string) []compl
 			}
 		case "effort":
 			for _, option := range effortOptions(c) {
-				description := option.hint
-				if option.current {
+				description := option.Hint
+				if option.Current {
 					description = "current · " + description
 				}
-				add(option.label, description)
+				add(option.Label, description)
 			}
 		case "model":
 			for _, choice := range provider.ModelChoices(c.model, nil) {
@@ -240,7 +241,7 @@ func commandArgumentCompletions(c *config) func(command, partial string) []compl
 					value = choice.String()
 				}
 				if strings.HasPrefix(strings.ToLower(choice.ID), strings.ToLower(partial)) || strings.HasPrefix(strings.ToLower(value), strings.ToLower(partial)) {
-					items = append(items, completion{display: value, description: description, text: "/model " + value, argument: true})
+					items = append(items, ui.Completion{Display: value, Description: description, Text: "/model " + value, Argument: true})
 				}
 			}
 			add("list", "every model the providers report")
@@ -268,15 +269,9 @@ func commandArgumentCompletions(c *config) func(command, partial string) []compl
 			agentCompletions(c, add)
 		case "theme":
 			for _, name := range style.BuiltinNames() {
-				add(name, themeHints[name])
+				add(name, ui.ThemeHints[name])
 			}
 		}
 		return items
 	}
-}
-
-// themeHints describe the built-in themes.
-var themeHints = map[string]string{
-	"default":  "black and white",
-	"one-dark": "colors after Atom's One Dark",
 }

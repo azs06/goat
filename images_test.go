@@ -199,66 +199,6 @@ func TestPastedImagePath(t *testing.T) {
 	}
 }
 
-type fakeAttacher struct {
-	pasteErr error
-	pasted   []string
-}
-
-func (f *fakeAttacher) PasteClipboard() (string, error) {
-	if f.pasteErr != nil {
-		return "", f.pasteErr
-	}
-	return "[image 1]", nil
-}
-
-func (f *fakeAttacher) AttachPasted(text string) (string, bool) {
-	f.pasted = append(f.pasted, text)
-	if strings.HasSuffix(text, ".png") {
-		return "[image 2]", true
-	}
-	return "", false
-}
-
-func TestEditorAttachesImages(t *testing.T) {
-	attacher := &fakeAttacher{}
-	e := &promptEditor{images: attacher}
-	for _, key := range []string{"l", "o", "o", "k", "\x16"} {
-		e.handleKey(key)
-	}
-	if string(e.buf) != "look [image 1] " {
-		t.Fatalf("Ctrl-V: %q", string(e.buf))
-	}
-	for _, key := range append([]string{pasteStart}, append(strings.Split("/tmp/a.png", ""), pasteEnd)...) {
-		e.handleKey(key)
-	}
-	if string(e.buf) != "look [image 1] [image 2] " {
-		t.Fatalf("pasted path: %q", string(e.buf))
-	}
-	for _, key := range append([]string{pasteStart}, append(strings.Split("plain", ""), pasteEnd)...) {
-		e.handleKey(key)
-	}
-	if !strings.HasSuffix(string(e.buf), "plain") || attacher.pasted[1] != "plain" {
-		t.Fatalf("plain paste: %q", string(e.buf))
-	}
-
-	attacher.pasteErr = errors.New("the clipboard holds no image")
-	e.handleKey("\x1bv")
-	if !strings.Contains(e.render("footer", 80), "the clipboard holds no image") {
-		t.Error("the reason should replace the footer")
-	}
-	e.handleKey("x")
-	if strings.Contains(e.render("footer", 80), "clipboard") {
-		t.Error("the notice should go with the next key")
-	}
-
-	// Without an attacher, as in the fuzz test, Ctrl-V does nothing.
-	plain := &promptEditor{}
-	plain.handleKey("\x16")
-	if len(plain.buf) != 0 {
-		t.Error("Ctrl-V inserted text")
-	}
-}
-
 func TestCompactionCountsImages(t *testing.T) {
 	plain := []history.Entry{{Type: "user", Content: "look"}}
 	withImage := []history.Entry{{Type: "user", Content: "look", Images: 2}}

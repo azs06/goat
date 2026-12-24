@@ -12,6 +12,7 @@ import (
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // spawnFinished spawns a background explore agent whose script answers report, and
@@ -165,7 +166,7 @@ func TestVerifyWaitsForGeneralAgents(t *testing.T) {
 func TestForegroundFollowGivesUpOnATurnThatIgnoresTheInterrupt(t *testing.T) {
 	testutil.WithColor(t, false)
 	release := make(chan struct{})
-	cfg := &config{approver: &bashApprover{}}
+	cfg := &config{approver: &ui.Approver{}}
 	h := &agentHost{cfg: cfg, pending: map[string]childSettings{}, lineage: map[string]bool{}}
 	// The runner ignores its context, like a provider that never notices the cancel.
 	h.m = subagent.NewManager(subagent.Config{StopTimeout: 100 * time.Millisecond}, func(ctx context.Context, a *subagent.Agent, prompt string) (string, error) {
@@ -231,7 +232,7 @@ func TestClearedReportIsGivenByWait(t *testing.T) {
 func TestVerifyWaitsForAQueuedGeneralAgent(t *testing.T) {
 	testutil.WithColor(t, false)
 	release := make(chan struct{})
-	cfg := &config{approver: &bashApprover{}}
+	cfg := &config{approver: &ui.Approver{}}
 	h := &agentHost{cfg: cfg, pending: map[string]childSettings{}, lineage: map[string]bool{}}
 	h.m = subagent.NewManager(subagent.Config{MaxRunning: 1}, func(ctx context.Context, a *subagent.Agent, prompt string) (string, error) {
 		switch prompt {

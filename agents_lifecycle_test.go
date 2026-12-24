@@ -15,6 +15,7 @@ import (
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -148,7 +149,7 @@ func TestStopAllStopsAgentsWaitingForASlot(t *testing.T) {
 		<-ctx.Done()
 		return "", context.Cause(ctx)
 	}
-	cfg := &config{approver: &bashApprover{}}
+	cfg := &config{approver: &ui.Approver{}}
 	h := &agentHost{cfg: cfg, pending: map[string]childSettings{}}
 	h.m = subagent.NewManager(subagent.Config{MaxRunning: 1}, runner)
 	cfg.agents = h

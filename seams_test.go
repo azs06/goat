@@ -8,12 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/testutil"
+	"github.com/azs06/goat/internal/ui"
 )
 
 func seamConfig(t *testing.T, p provider.Provider) *config {
@@ -25,7 +25,7 @@ func seamConfig(t *testing.T, p provider.Provider) *config {
 		model:           provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"},
 		reasoningEffort: provider.EffortMedium,
 		providers:       map[string]provider.Provider{provider.Anthropic: p},
-		approver:        &bashApprover{},
+		approver:        &ui.Approver{},
 	}
 }
 
@@ -84,7 +84,7 @@ func TestSimpleCommands(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if cfg.approver.autoApprove.Load() {
+	if cfg.approver.AutoApprove.Load() {
 		t.Error("expected /approve off to turn auto-approve off")
 	}
 	if err := commandApprove(context.Background(), cfg, []string{"maybe"}); err == nil {
@@ -94,7 +94,7 @@ func TestSimpleCommands(t *testing.T) {
 
 func TestFooterParts(t *testing.T) {
 	cfg := seamConfig(t, nil)
-	cfg.approver.autoApprove.Store(true)
+	cfg.approver.AutoApprove.Store(true)
 	parts := strings.Join(footerParts(cfg), " | ")
 	if !strings.HasPrefix(parts, "anthropic:claude-opus-5-5 | effort medium") || !strings.Contains(parts, "auto-approve on") || !strings.HasSuffix(parts, "? for shortcuts") {
 		t.Fatalf("footer %q", parts)
@@ -108,68 +108,8 @@ func TestFooterParts(t *testing.T) {
 		t.Fatalf("expected the cache hit rate after auto-approve, got %q", parts)
 	}
 	testutil.WithColor(t, true)
-	if footer := style.StripANSI(renderFooter(footerParts(cfg), 40)); strings.Contains(footer, "…") || style.VisibleWidth(footer) >= 40 {
+	if footer := style.StripANSI(ui.RenderFooter(footerParts(cfg), 40)); strings.Contains(footer, "…") || style.VisibleWidth(footer) >= 40 {
 		t.Fatalf("expected parts dropped to fit, got %q", footer)
-	}
-}
-
-func TestSpinnerDrawsTheQueuedInput(t *testing.T) {
-	resetQueueForTest(t)
-	testutil.WithColor(t, true)
-	turnQueue.capturing = true
-	turnQueue.items = []string{"queued thing"}
-	turnQueue.editor.setText("typing")
-
-	out := testutil.CaptureStdout(t, func() {
-		startSpinner("Thinking")
-		time.Sleep(30 * time.Millisecond)
-		redrawSpinner()
-		stopSpinner()
-	})
-	plain := style.StripANSI(out)
-	for _, want := range []string{"Thinking", "queued thing", "typing"} {
-		if !strings.Contains(plain, want) {
-			t.Errorf("spinner block lacks %q: %q", want, plain)
-		}
-	}
-	// Each redraw moves up over the 3-line block before drawing; the stop clears it.
-	if !strings.Contains(out, "\x1b[2A\r\x1b[J") || !strings.HasSuffix(out, "\x1b[2A\r\x1b[J") {
-		t.Errorf("expected the block to be erased in place: %q", out)
-	}
-
-	// With the turn's footer the input sits in its frame: status, queued, rule, input,
-	// rule, footer. The cursor is left on the input line, two lines above the bottom,
-	// and erasing moves up from there.
-	setTurnFooter([]string{"FOOTER"})
-	out = testutil.CaptureStdout(t, func() {
-		startSpinner("Thinking")
-		time.Sleep(30 * time.Millisecond)
-		redrawSpinner()
-		stopSpinner()
-	})
-	if !strings.Contains(style.StripANSI(out), "FOOTER") || !strings.Contains(out, "\x1b[2A\x1b[") || !strings.HasSuffix(out, "\x1b[3A\r\x1b[J") {
-		t.Errorf("expected the framed block, erased from the input line: %q", out)
-	}
-}
-
-func TestPrintAboveSpinnerKeepsTheBlockUnderTheText(t *testing.T) {
-	resetQueueForTest(t)
-	testutil.WithColor(t, true)
-	turnQueue.capturing = true
-	setTurnFooter([]string{"FOOTER"})
-
-	out := testutil.CaptureStdout(t, func() {
-		printAboveSpinner("no spinner\n")
-		startSpinner("Thinking")
-		time.Sleep(30 * time.Millisecond)
-		relabelSpinner("Writing")
-		printAboveSpinner("a streamed line\n")
-		stopSpinner()
-	})
-	plain := style.StripANSI(out)
-	line := strings.Index(plain, "a streamed line")
-	if !strings.HasPrefix(plain, "no spinner\n") || line < 0 || !strings.Contains(plain[line:], "Writing") || !strings.Contains(plain[line:], "FOOTER") {
-		t.Fatalf("expected the block drawn again under the line: %q", plain)
 	}
 }
 
@@ -233,14 +173,5 @@ func TestModelAndEffortChangesRestateTheBannerRow(t *testing.T) {
 	})
 	if strings.Contains(out, "model  ") || strings.Contains(out, "Welcome") || strings.ContainsAny(out, "\x1b\r") {
 		t.Fatalf("plain output changed:\n%q", out)
-	}
-}
-
-func TestSpinnerStatusLineFitsANarrowTerminal(t *testing.T) {
-	resetQueueForTest(t)
-	testutil.WithColor(t, true)
-	s := &spinner{label: "Running " + strings.Repeat("a", 60), started: time.Now()}
-	if line, _, _ := strings.Cut(style.StripANSI(s.render()), "\n"); style.VisibleWidth(strings.TrimPrefix(line, "\r\x1b[2K")) >= terminalWidth() {
-		t.Fatalf("status line wider than the terminal: %q", line)
 	}
 }

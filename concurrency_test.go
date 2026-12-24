@@ -1,37 +1,11 @@
 package main
 
 import (
-	"context"
 	"testing"
-	"time"
 
 	"github.com/azs06/goat/internal/provider"
-	"github.com/azs06/goat/internal/terminal"
 	"github.com/azs06/goat/internal/testutil"
 )
-
-func TestInputWaitTotalIsSafeToShare(t *testing.T) {
-	before := inputWaitTotal.Load()
-	testutil.Hammer(
-		func(int) { inputWaitTotal.Add(int64(time.Microsecond)) },
-		func(int) { _ = time.Duration(inputWaitTotal.Load()) },
-	)
-	if got := inputWaitTotal.Load() - before; got != int64(800*time.Microsecond) {
-		t.Fatalf("expected 800µs added, got %s", time.Duration(got))
-	}
-}
-
-func TestAutoApproveIsSafeToShare(t *testing.T) {
-	approver := &bashApprover{}
-	testutil.Hammer(
-		func(i int) { approver.autoApprove.Store(i%2 == 0) },
-		func(int) { _ = approver.approve(context.Background(), "ls", ".") },
-	)
-	approver.autoApprove.Store(true)
-	if err := approver.approve(context.Background(), "ls", "."); err != nil {
-		t.Fatalf("expected auto-approval, got %v", err)
-	}
-}
 
 func TestProviderCacheIsSafeToShare(t *testing.T) {
 	c := &config{providers: map[string]provider.Provider{provider.OpenAI: nil}}
@@ -47,31 +21,4 @@ func TestProviderCacheIsSafeToShare(t *testing.T) {
 	if _, cached := c.providers[provider.OpenAI]; !cached {
 		t.Fatal("expected the cached client to stay")
 	}
-}
-
-func TestActiveTerminalStateIsSafeToShare(t *testing.T) {
-	savedCapture, savedGuard := currentKeyCapture(), currentInputGuard()
-	t.Cleanup(func() {
-		setActiveKeyCapture(savedCapture)
-		setActiveInputGuard(savedGuard)
-	})
-	capture, guard := &keyCapture{}, &terminal.InputGuard{}
-	testutil.Hammer(
-		func(i int) {
-			if i%2 == 0 {
-				setActiveKeyCapture(capture)
-			} else {
-				setActiveKeyCapture(nil)
-			}
-		},
-		func(i int) {
-			if i%2 == 0 {
-				setActiveInputGuard(guard)
-			} else {
-				setActiveInputGuard(nil)
-			}
-		},
-		func(int) { _ = currentKeyCapture() },
-		func(int) { _ = currentInputGuard() },
-	)
 }

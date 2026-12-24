@@ -1,4 +1,4 @@
-package main
+package ui
 
 import (
 	"fmt"
@@ -17,7 +17,7 @@ import (
 // does nothing, so piped output never contains carriage returns or cursor movement.
 // There is at most one active spinner, kept in activeSpinner, so code that needs the
 // terminal (an approval prompt) can stop it from anywhere. Streamed reply lines are
-// printed above it with printAboveSpinner instead.
+// printed above it with PrintAboveSpinner instead.
 type spinner struct {
 	mu    sync.Mutex
 	label string
@@ -47,13 +47,13 @@ var spinnerFrames = []string{"·", "✢", "✳", "✶", "✻", "✽", "✻", "�
 
 const spinnerInterval = 110 * time.Millisecond
 
-// reducedMotion keeps the spinner still: GOAT_REDUCED_MOTION=1 shows a fixed glyph and
+// ReducedMotion keeps the spinner still: GOAT_REDUCED_MOTION=1 shows a fixed glyph and
 // redraws only once a second, for the elapsed time.
-var reducedMotion = settings.EnvFlag("GOAT_REDUCED_MOTION")
+var ReducedMotion = settings.EnvFlag("GOAT_REDUCED_MOTION")
 
-// startSpinner shows label with an animation until stopSpinner is called. A spinner
+// StartSpinner shows label with an animation until StopSpinner is called. A spinner
 // already running is replaced.
-func startSpinner(label string) {
+func StartSpinner(label string) {
 	startSpinnerAt(label, time.Now())
 }
 
@@ -61,9 +61,9 @@ func startSpinnerAt(label string, started time.Time) {
 	startSpinnerWith(label, "", started)
 }
 
-// startSpinnerHint is startSpinner with hint in place of "ctrl-c to interrupt", for
+// StartSpinnerHint is StartSpinner with hint in place of "ctrl-c to interrupt", for
 // views where Ctrl-C does something else.
-func startSpinnerHint(label, hint string) {
+func StartSpinnerHint(label, hint string) {
 	startSpinnerWith(label, hint, time.Now())
 }
 
@@ -71,7 +71,7 @@ func startSpinnerWith(label, hint string, started time.Time) {
 	if !style.Enabled() {
 		return
 	}
-	stopSpinner()
+	StopSpinner()
 
 	s := &spinner{label: label, hint: hint, started: started, stop: make(chan struct{}), done: make(chan struct{})}
 	spinnerMu.Lock()
@@ -80,9 +80,9 @@ func startSpinnerWith(label, hint string, started time.Time) {
 	go s.run()
 }
 
-// stopSpinner clears the spinner line, if one is showing, and waits until it is gone so
+// StopSpinner clears the spinner line, if one is showing, and waits until it is gone so
 // the caller can write to the terminal straight away.
-func stopSpinner() {
+func StopSpinner() {
 	spinnerMu.Lock()
 	s := activeSpinner
 	activeSpinner = nil
@@ -94,17 +94,17 @@ func stopSpinner() {
 	<-s.done
 }
 
-// pauseSpinner clears the active spinner, if any, and returns a function that brings
+// PauseSpinner clears the active spinner, if any, and returns a function that brings
 // it back with the same label. Time spent paused does not count toward its elapsed
 // time. It lets code write to the terminal mid-task without losing the spinner.
-func pauseSpinner() func() {
+func PauseSpinner() func() {
 	spinnerMu.Lock()
 	s := activeSpinner
 	spinnerMu.Unlock()
 	if s == nil {
 		return func() {}
 	}
-	stopSpinner()
+	StopSpinner()
 	pausedAt := time.Now()
 	return func() {
 		spinnerMu.Lock()
@@ -123,7 +123,7 @@ func pauseSpinner() func() {
 func (s *spinner) run() {
 	defer close(s.done)
 	interval := spinnerInterval
-	if reducedMotion {
+	if ReducedMotion {
 		interval = time.Second
 	}
 	ticker := time.NewTicker(interval)
@@ -150,9 +150,9 @@ const (
 	syncOutputEnd   = "\x1b[?2026l"
 )
 
-// printAboveSpinner prints text, made of whole lines, above the spinner's block, which
+// PrintAboveSpinner prints text, made of whole lines, above the spinner's block, which
 // stays on screen under it. Without a spinner it just prints.
-func printAboveSpinner(text string) {
+func PrintAboveSpinner(text string) {
 	spinnerMu.Lock()
 	s := activeSpinner
 	spinnerMu.Unlock()
@@ -171,8 +171,8 @@ func printAboveSpinner(text string) {
 	fmt.Fprint(os.Stdout, syncOutputStart+erase+text+s.render()+syncOutputEnd)
 }
 
-// relabelSpinner changes what the active spinner says it is doing, from its next frame.
-func relabelSpinner(label string) {
+// RelabelSpinner changes what the active spinner says it is doing, from its next frame.
+func RelabelSpinner(label string) {
 	spinnerMu.Lock()
 	s := activeSpinner
 	spinnerMu.Unlock()
@@ -213,7 +213,7 @@ func (s *spinner) render() string {
 	frame := s.frame
 	elapsed := time.Since(s.started).Truncate(time.Second)
 	glyph := spinnerFrames[frame%len(spinnerFrames)]
-	if reducedMotion {
+	if ReducedMotion {
 		glyph = spinnerFrames[4]
 	}
 	hint := s.hint
@@ -223,7 +223,7 @@ func (s *spinner) render() string {
 	line := style.Accent.Render(glyph+" "+s.label+style.Glyphs().Ellipsis) + " " + style.Subtle.Render(fmt.Sprintf("(%s · %s)", textfmt.Elapsed(elapsed), hint))
 	// \r and erase-line redraw in place; the line is cut to the terminal width so it
 	// never wraps, which would leave stale copies behind.
-	width := terminalWidth()
+	width := TerminalWidth()
 	// Cells, not runes: a label with wide characters, such as a ! command, must not wrap.
 	if style.CellWidth(line) >= width {
 		line = style.Accent.Render(style.TruncateToCells(glyph+" "+s.label+style.Glyphs().Ellipsis, width-1))

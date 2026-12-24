@@ -8,6 +8,7 @@ import (
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/ui"
 )
 
 func runPrompt(ctx context.Context, cfg *config, prompt string) error {
@@ -38,7 +39,7 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 			return err
 		}
 		midTurnCompaction = false
-		warnf("%v; continuing with the full conversation", err)
+		ui.Warnf("%v; continuing with the full conversation", err)
 	} else {
 		justCompacted = compacted
 	}
@@ -65,7 +66,7 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 			// The footer under the input catches up with the turn: context used, commands
 			// left running.
 			if cfg.interactive && style.Enabled() {
-				setTurnFooter(turnFooterParts(cfg, true))
+				ui.SetTurnFooter(turnFooterParts(cfg, true))
 			}
 		},
 		// A long tool loop can outgrow the threshold before the turn ends; checked after
@@ -80,7 +81,7 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 					threshold, _ := autoCompactThreshold(cfg)
 					if over, _ := shouldAutoCompactConversation(entries, threshold); over {
 						midTurnCompaction = false
-						warnf("the conversation is still over the auto-compact threshold right after compacting; not compacting again this turn")
+						ui.Warnf("the conversation is still over the auto-compact threshold right after compacting; not compacting again this turn")
 						return provider.Conversation{}, false
 					}
 				}
@@ -89,7 +90,7 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 			if err != nil {
 				midTurnCompaction = false
 				if ctx.Err() == nil {
-					warnf("%v; continuing with the full conversation", err)
+					ui.Warnf("%v; continuing with the full conversation", err)
 				}
 				return provider.Conversation{}, false
 			}
@@ -99,7 +100,7 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 	}
 	defer saveSession(cfg)
 	if cfg.approver != nil {
-		opts.approveBash = cfg.approver.approve
+		opts.approveBash = cfg.approver.Approve
 	}
 	if cfg.agents != nil {
 		opts.agents = cfg.agents
@@ -132,9 +133,9 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 	// Messages queued while the turn works go to the model with the next tool results,
 	// and the commands of midTurnCommands run at the turn's pauses.
 	if cfg.interactive && style.Enabled() {
-		opts.takeSteering = takeQueuedText
+		opts.takeSteering = ui.TakeQueuedText
 		if cfg.agents != nil {
-			defer beginMidTurn()()
+			defer ui.BeginMidTurn()()
 		}
 	}
 
@@ -163,7 +164,7 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 		// No summary makes room for a prompt that does not fit by itself.
 		return fmt.Errorf("%w: the prompt itself is too big for this model; shorten it", err)
 	}
-	fmt.Fprintln(activityOut, formatNotice("The conversation could not be continued as-is; compacting it and retrying."))
+	fmt.Fprintln(ui.ActivityOut, ui.FormatNotice("The conversation could not be continued as-is; compacting it and retrying."))
 	summaryConversation, summary, compactErr := compactConversation(ctx, p, cfg.model.ID, "")
 	if compactErr != nil {
 		return fmt.Errorf("%w (compacting it failed too: %v; use /clear)", err, compactErr)

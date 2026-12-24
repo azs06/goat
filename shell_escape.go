@@ -10,8 +10,8 @@ import (
 
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
-	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -45,7 +45,7 @@ func shellEscapeText(cfg *config, text string) (command, rest string, ok bool) {
 func requeueLines(text string) {
 	for _, line := range strings.Split(text, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
-			enqueue(line)
+			ui.Enqueue(line)
 		}
 	}
 }
@@ -57,7 +57,7 @@ func runShellEscape(ctx context.Context, cfg *config, command string) error {
 	}
 	// Lines piped into goat may come from anywhere, so they run commands only when
 	// run_bash commands would run without asking.
-	if !cfg.interactive && (cfg.approver == nil || !cfg.approver.autoApprove.Load()) {
+	if !cfg.interactive && (cfg.approver == nil || !cfg.approver.AutoApprove.Load()) {
 		return errors.New("! runs shell commands only on an interactive terminal, or with -y")
 	}
 
@@ -66,15 +66,15 @@ func runShellEscape(ctx context.Context, cfg *config, command string) error {
 	history.Record(history.Entry{Type: "tool_call", ToolName: call.Name, Arguments: call.Arguments, Status: "user", Provider: cfg.model.Provider})
 
 	started := time.Now()
-	startSpinner("Running " + textfmt.Truncate(strings.Join(strings.Fields(command), " "), 40))
+	ui.StartSpinner("Running " + textfmt.Truncate(strings.Join(strings.Fields(command), " "), 40))
 	output, err := workspace.RunBashFor(ctx, command, ".", 0)
-	stopSpinner()
+	ui.StopSpinner()
 	interrupted := err != nil && ctx.Err() != nil
 	shown := err
 	if interrupted {
 		shown = context.Canceled
 	}
-	fmt.Println(renderToolResultLimit(call, output, shown, time.Since(started), toolRenderWidth(), shellResultPreviewLines))
+	fmt.Println(ui.RenderToolResultLimit(call, output, shown, time.Since(started), ui.ToolRenderWidth(), shellResultPreviewLines))
 
 	status, content := "ok", output
 	switch {
@@ -117,9 +117,4 @@ func pendingShellFooterPart(cfg *config) string {
 		return textfmt.Plural(n, "shell result") + " for the next message"
 	}
 	return ""
-}
-
-// renderShellHint replaces the footer while a "!" line is typed.
-func renderShellHint(width int) string {
-	return style.Muted.Render(style.TruncateToWidth("  ! runs this in the workspace shell "+style.Glyphs().Dot+" its output goes to goat with your next message", width-1))
 }

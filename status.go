@@ -13,6 +13,7 @@ import (
 	"github.com/azs06/goat/internal/skills"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 )
 
 func commandStatus(ctx context.Context, c *config, args []string) error {
@@ -103,7 +104,7 @@ func commandStatus(ctx context.Context, c *config, args []string) error {
 		rows = append(rows, [2]string{"Code mode:", "on (tool calls can be batched in run_code)"})
 	}
 	if c.approver != nil {
-		rows = append(rows, [2]string{"run_bash:", map[bool]string{true: style.Warning.Render("runs without asking"), false: "asks before each command"}[c.approver.autoApprove.Load()]})
+		rows = append(rows, [2]string{"run_bash:", map[bool]string{true: style.Warning.Render("runs without asking"), false: "asks before each command"}[c.approver.AutoApprove.Load()]})
 	}
 	if command, source := settings.VerifyCommand(); command != "" {
 		rows = append(rows, [2]string{"Verify:", textfmt.EscapeControls(command) + style.Muted.Render(" ("+source+")")})
@@ -114,6 +115,6 @@ func commandStatus(ctx context.Context, c *config, args []string) error {
 	if state, ok := gitinfo.Read(); ok {
 		rows = append(rows, [2]string{"Git:", state.FooterText()})
 	}
-	fmt.Println(renderKeyValues(rows))
+	fmt.Println(ui.RenderKeyValues(rows))
 	return nil
 }

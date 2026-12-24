@@ -14,8 +14,8 @@ import (
 	"github.com/azs06/goat/internal/clipboard"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/style"
-	"github.com/azs06/goat/internal/terminal"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -39,13 +39,13 @@ func commandOutput(ctx context.Context, c *config, args []string) error {
 		}
 		index = n - 1
 	} else if len(runs) > 1 {
-		options := make([]selectOption, 0, min(len(runs), 50))
+		options := make([]ui.Option, 0, min(len(runs), 50))
 		for i, run := range runs[:min(len(runs), 50)] {
-			options = append(options, selectOption{label: fmt.Sprintf("%d. %s", i+1, textfmt.EscapeControls(toolTitle(run.Call.ToolName, run.Call.Arguments))), hint: run.Output.Status})
+			options = append(options, ui.Option{Label: fmt.Sprintf("%d. %s", i+1, textfmt.EscapeControls(ui.ToolTitle(run.Call.ToolName, run.Call.Arguments))), Hint: run.Output.Status})
 		}
-		chosen, err := selectOptionInteractive(ctx, c.keys(), "Show the output of", options)
+		chosen, err := ui.Select(ctx, c.keys(), "Show the output of", options)
 		switch {
-		case errors.Is(err, errSelectorUnavailable):
+		case errors.Is(err, ui.ErrSelectorUnavailable):
 		case err != nil:
 			return err
 		case chosen < 0:
@@ -56,63 +56,11 @@ func commandOutput(ctx context.Context, c *config, args []string) error {
 	}
 
 	run := runs[index]
-	text := style.Strong.Render(textfmt.EscapeControls(toolTitle(run.Call.ToolName, run.Call.Arguments))) + "\n" + textfmt.EscapeControls(run.Output.Content)
+	text := style.Strong.Render(textfmt.EscapeControls(ui.ToolTitle(run.Call.ToolName, run.Call.Arguments))) + "\n" + textfmt.EscapeControls(run.Output.Content)
 	if len(run.Output.Content) >= history.MaxFieldChars {
 		text += "\n" + style.Muted.Render(fmt.Sprintf("(the history keeps the first %d characters)", history.MaxFieldChars))
 	}
-	return showLong(ctx, c.keys(), text)
-}
-
-// showLong prints text. When it is taller than the terminal it is paged like more:
-// a screenful, then Space for the next one, Enter for one more line, G for the rest or q
-// to stop. Earlier pages stay in the scrollback. Keys are read through goat's own
-// reader, so no other program competes with it for the terminal; nil keys, or plain
-// output, print it all.
-func showLong(ctx context.Context, keys *lineReader, text string) error {
-	lines := strings.Split(text, "\n")
-	rows := terminalRows()
-	if keys == nil || !style.Enabled() || len(lines) <= rows-2 {
-		fmt.Println(text)
-		return nil
-	}
-	resume := suspendInputGuard()
-	defer resume()
-	restore, err := terminal.EnterCbreak()
-	if err != nil {
-		fmt.Println(text)
-		return nil
-	}
-	defer restore()
-
-	width := terminalWidth()
-	// heightOf is how many rows a line takes once the terminal wraps it.
-	heightOf := func(line string) int { return max(1, (style.VisibleWidth(line)+width-1)/width) }
-	shown := 0
-	budget := rows - 2
-	for shown < len(lines) {
-		for used := 0; shown < len(lines) && (used == 0 || used+heightOf(lines[shown]) <= budget); shown++ {
-			fmt.Println(lines[shown])
-			used += heightOf(lines[shown])
-		}
-		if shown == len(lines) {
-			break
-		}
-		fmt.Print(style.Subtle.Render(fmt.Sprintf("-- %d%% %s space next page %s enter next line %s G all %s q stop --", shown*100/len(lines), style.Glyphs().Dot, style.Glyphs().Dot, style.Glyphs().Dot, style.Glyphs().Dot)))
-		key, err := keys.readKey(ctx)
-		fmt.Print("\r\x1b[2K")
-		switch {
-		case err != nil, key == "q", key == "Q", key == "\x1b", key == "\x03":
-			fmt.Println(style.Muted.Render(fmt.Sprintf("%s %s not shown", style.Glyphs().Ellipsis, textfmt.Plural(len(lines)-shown, "line"))))
-			return nil
-		case key == "\r", key == "\n", key == "j", key == "\x1b[B", key == "\x1bOB":
-			budget = 1
-		case key == "G":
-			budget = len(lines) * width
-		default:
-			budget = rows - 2
-		}
-	}
-	return nil
+	return ui.ShowLong(ctx, c.keys(), text)
 }
 
 // clipboardWriter copies text; a variable so tests do not touch the real clipboard.
@@ -132,7 +80,7 @@ func commandCopy(ctx context.Context, c *config, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(formatSuccess(fmt.Sprintf("Copied the last reply (%s) using %s.", textfmt.Plural(textfmt.CountLines(reply), "line"), via)))
+	fmt.Println(ui.FormatSuccess(fmt.Sprintf("Copied the last reply (%s) using %s.", textfmt.Plural(textfmt.CountLines(reply), "line"), via)))
 	return nil
 }
 
@@ -162,8 +110,8 @@ func transcriptMarkdown(entries []history.Entry, model string) string {
 				fmt.Fprintf(&b, "\n**You ran**\n\n%s\n", fence(args.Command))
 				break
 			}
-			summary, _ := toolArgSummary(entry.ToolName, entry.Arguments)
-			fmt.Fprintf(&b, "\n**%s**\n", toolDisplayName(entry.ToolName)+"("+summary+")")
+			summary, _ := ui.ToolArgSummary(entry.ToolName, entry.Arguments)
+			fmt.Fprintf(&b, "\n**%s**\n", ui.ToolDisplayName(entry.ToolName)+"("+summary+")")
 		case "tool_output":
 			status := ""
 			if entry.Status != "" && entry.Status != "ok" {
@@ -202,6 +150,6 @@ func commandExport(ctx context.Context, c *config, args []string) error {
 	if err := os.WriteFile(resolved, []byte(transcriptMarkdown(entries, c.model.String())), 0o644); err != nil {
 		return err
 	}
-	fmt.Println(formatSuccess("Exported the conversation to " + filepath.ToSlash(relPath) + "."))
+	fmt.Println(ui.FormatSuccess("Exported the conversation to " + filepath.ToSlash(relPath) + "."))
 	return nil
 }

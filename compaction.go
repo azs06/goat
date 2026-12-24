@@ -10,6 +10,7 @@ import (
 	"github.com/azs06/goat/internal/images"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 )
 
 const (
@@ -275,7 +276,7 @@ func maybeAutoCompactConversation(ctx context.Context, cfg *config, focus, pendi
 
 	applyCompactedConversation(cfg, next, summary, "auto")
 	// A -p run keeps stdout for the reply.
-	fmt.Fprintln(activityOut, formatNotice(fmt.Sprintf("Conversation auto-compacted (%s).", reason)))
+	fmt.Fprintln(ui.ActivityOut, ui.FormatNotice(fmt.Sprintf("Conversation auto-compacted (%s).", reason)))
 	return true, nil
 }
 
@@ -296,8 +297,8 @@ func compactConversation(ctx context.Context, p provider.Provider, model, focus 
 	if focus = strings.TrimSpace(focus); focus != "" {
 		summaryPrompt += " Pay particular attention to: " + focus
 	}
-	startSpinner("Compacting conversation")
-	defer stopSpinner()
+	ui.StartSpinner("Compacting conversation")
+	defer ui.StopSpinner()
 	summary, err := completeWithRetry(ctx, p, model, "You produce concise session handoff summaries for coding work.", summaryPrompt+"\n\nSession history:\n"+source)
 	if err != nil {
 		return provider.Conversation{}, "", err
@@ -333,8 +334,8 @@ func completeWithRetry(ctx context.Context, p provider.Provider, model, system, 
 		if !retryable || attempt == maxStreamRateLimitRetries || ctx.Err() != nil {
 			return "", err
 		}
-		stopSpinner()
-		warnf("%v; retrying in %s (%d/%d)", textfmt.ShortError(err), delay.Round(time.Millisecond), attempt+1, maxStreamRateLimitRetries)
+		ui.StopSpinner()
+		ui.Warnf("%v; retrying in %s (%d/%d)", textfmt.ShortError(err), delay.Round(time.Millisecond), attempt+1, maxStreamRateLimitRetries)
 		if err := streamRetrySleeper(ctx, delay); err != nil {
 			return "", err
 		}
@@ -353,6 +354,6 @@ func commandCompact(ctx context.Context, c *config, args []string) error {
 	}
 
 	applyCompactedConversation(c, next, summary, "manual")
-	fmt.Println(formatSuccess("Conversation context compacted."))
+	fmt.Println(ui.FormatSuccess("Conversation context compacted."))
 	return nil
 }

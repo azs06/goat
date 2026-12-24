@@ -1,4 +1,4 @@
-package main
+package ui
 
 import (
 	"context"
@@ -12,16 +12,16 @@ import (
 // up and look at the queue, the line being typed and the theme, which goat's own code
 // reaches only through the rest of the package.
 
-// testingT is what they need of a *testing.T, so that goat does not import testing.
-type testingT interface {
+// TestingT is what they need of a *testing.T, so that goat does not import testing.
+type TestingT interface {
 	Helper()
 	Cleanup(func())
 	Setenv(key, value string)
 }
 
-// resetQueueForTest empties the queue and forgets all that was set on it, now and when
+// ResetQueueForTest empties the queue and forgets all that was set on it, now and when
 // the test ends.
-func resetQueueForTest(t testingT) {
+func ResetQueueForTest(t TestingT) {
 	t.Helper()
 	reset := func() {
 		turnQueue.mu.Lock()
@@ -34,60 +34,60 @@ func resetQueueForTest(t testingT) {
 		turnQueue.midTurn = false
 		turnQueue.status = ""
 		turnQueue.mu.Unlock()
-		for len(lineQueued) > 0 {
-			<-lineQueued
+		for len(LineQueued) > 0 {
+			<-LineQueued
 		}
 	}
 	reset()
 	t.Cleanup(reset)
 }
 
-// typeForTest types text under the spinner, a key for each character.
-func typeForTest(text string) {
+// TypeForTest types text under the spinner, a key for each character.
+func TypeForTest(text string) {
 	for _, r := range text {
 		queueKey(string(r))
 	}
 }
 
-// queueForTest queues lines all at once and wakes whoever waits for one.
-func queueForTest(lines ...string) {
+// QueueForTest queues lines all at once and wakes whoever waits for one.
+func QueueForTest(lines ...string) {
 	turnQueue.mu.Lock()
 	turnQueue.items = append(turnQueue.items, lines...)
 	turnQueue.mu.Unlock()
 	nudgeLineQueued()
 }
 
-// queuedForTest returns the queued lines.
-func queuedForTest() []string {
+// QueuedForTest returns the queued lines.
+func QueuedForTest() []string {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	return append([]string(nil), turnQueue.items...)
 }
 
-// setDraftForTest makes text the line being typed under the spinner.
-func setDraftForTest(text string) {
+// SetDraftForTest makes text the line being typed under the spinner.
+func SetDraftForTest(text string) {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	turnQueue.editor.setText(text)
 }
 
-// draftForTest returns the line being typed under the spinner.
-func draftForTest() string {
+// DraftForTest returns the line being typed under the spinner.
+func DraftForTest() string {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	return turnQueue.editorText()
 }
 
-// queueHintForTest returns the hint setQueueHint set for the empty input line.
-func queueHintForTest() string {
+// QueueHintForTest returns the hint SetQueueHint set for the empty input line.
+func QueueHintForTest() string {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	return turnQueue.emptyHint
 }
 
-// turnFrameForTest returns the block under the spinner as it is drawn while keys are
+// TurnFrameForTest returns the block under the spinner as it is drawn while keys are
 // captured, without its colors.
-func turnFrameForTest(width, rows int) string {
+func TurnFrameForTest(width, rows int) string {
 	capture := func(on bool) bool {
 		turnQueue.mu.Lock()
 		defer turnQueue.mu.Unlock()
@@ -100,10 +100,10 @@ func turnFrameForTest(width, rows int) string {
 	return style.StripANSI(strings.Join(lines, "\n"))
 }
 
-// captureKeysForTest makes goat believe that a turn's keys are being captured from
+// CaptureKeysForTest makes goat believe that a turn's keys are being captured from
 // input, which may be nil, until the test ends. Nothing is read from it until a question
 // asked mid-turn has been answered.
-func captureKeysForTest(t testingT, input *lineReader) {
+func CaptureKeysForTest(t TestingT, input *LineReader) {
 	t.Helper()
 	previous := currentKeyCapture()
 	capture := &keyCapture{}
@@ -114,17 +114,17 @@ func captureKeysForTest(t testingT, input *lineReader) {
 	t.Cleanup(func() { setActiveKeyCapture(previous) })
 }
 
-// editWithoutTerminalForTest lets editPrompt run without a terminal until the test ends.
-func editWithoutTerminalForTest(t testingT) {
+// EditWithoutTerminalForTest lets EditPrompt run without a terminal until the test ends.
+func EditWithoutTerminalForTest(t TestingT) {
 	t.Helper()
 	previous := enterCbreak
 	enterCbreak = func() (func(), error) { return func() {}, nil }
 	t.Cleanup(func() { enterCbreak = previous })
 }
 
-// isolateThemeForTest keeps the theme and what the test reads from config.json to the
+// IsolateThemeForTest keeps the theme and what the test reads from config.json to the
 // test.
-func isolateThemeForTest(t testingT) {
+func IsolateThemeForTest(t TestingT) {
 	t.Helper()
 	t.Cleanup(settings.Reset())
 	previousInUse, previousFiles := themeInUse, themeFiles

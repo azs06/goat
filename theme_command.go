@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // commandTheme switches theme and saves the choice in config.json: /theme <name> for a
@@ -26,20 +27,20 @@ func commandTheme(ctx context.Context, c *config, args []string) error {
 			}
 			return fmt.Errorf("there is no built-in theme %q; the built-in themes are %s", wanted, strings.Join(style.BuiltinNames(), ", "))
 		}
-		return switchTheme(name)
+		return ui.SwitchTheme(name)
 	}
 
-	options, values := themeOptions()
-	chosen, err := selectOptionInteractive(ctx, c.keys(), "Theme", options)
+	options, values := ui.ThemeOptions()
+	chosen, err := ui.Select(ctx, c.keys(), "Theme", options)
 	switch {
-	case errors.Is(err, errSelectorUnavailable):
-		return reloadTheme()
+	case errors.Is(err, ui.ErrSelectorUnavailable):
+		return ui.ReloadTheme()
 	case err != nil:
 		return err
 	case chosen < 0:
-		fmt.Println(formatNotice("Keeping the " + themeLabel(currentThemeSetting()) + "."))
+		fmt.Println(ui.FormatNotice("Keeping the " + ui.ThemeLabel(ui.CurrentThemeSetting()) + "."))
 		return nil
 	default:
-		return switchTheme(values[chosen])
+		return ui.SwitchTheme(values[chosen])
 	}
 }

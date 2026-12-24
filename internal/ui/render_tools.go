@@ -1,4 +1,4 @@
-package main
+package ui
 
 import (
 	"cmp"
@@ -27,8 +27,8 @@ const (
 	toolDiffPreviewLines   = 20
 )
 
-// toolDisplayName is the friendly name shown for a tool, falling back to its raw name.
-func toolDisplayName(name string) string {
+// ToolDisplayName is the friendly name shown for a tool, falling back to its raw name.
+func ToolDisplayName(name string) string {
 	switch name {
 	case "read_file":
 		return "Read"
@@ -62,7 +62,7 @@ func toolDisplayName(name string) string {
 		return "Output"
 	case tools.Skill:
 		return "Skill"
-	case verifyToolName:
+	case VerifyToolName:
 		return "Verify"
 	case tools.RunTUI:
 		return "Terminal"
@@ -71,18 +71,18 @@ func toolDisplayName(name string) string {
 	}
 }
 
-// verifyToolName is the name the verify run is shown and recorded under, like a tool's.
-const verifyToolName = "verify"
+// VerifyToolName is the name the verify run is shown and recorded under, like a tool's.
+const VerifyToolName = "verify"
 
-// toolTitle names a tool call in a list of them, such as "Bash(go test ./...)".
-func toolTitle(name, rawArgs string) string {
-	summary, _ := toolArgSummary(name, rawArgs)
-	return toolDisplayName(name) + "(" + style.TruncateToWidth(summary, 80) + ")"
+// ToolTitle names a tool call in a list of them, such as "Bash(go test ./...)".
+func ToolTitle(name, rawArgs string) string {
+	summary, _ := ToolArgSummary(name, rawArgs)
+	return ToolDisplayName(name) + "(" + style.TruncateToWidth(summary, 80) + ")"
 }
 
-// toolArgSummary returns a one-line summary of a call's main arguments and its notable
+// ToolArgSummary returns a one-line summary of a call's main arguments and its notable
 // flags. Unknown tools and malformed arguments fall back to the compacted raw arguments.
-func toolArgSummary(name, rawArgs string) (string, []string) {
+func ToolArgSummary(name, rawArgs string) (string, []string) {
 	var args map[string]any
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil || args == nil {
 		return textfmt.OneLine(rawArgs), nil
@@ -148,7 +148,7 @@ func toolArgSummary(name, rawArgs string) (string, []string) {
 		if lines > 1 {
 			flags = append(flags, textfmt.Plural(lines, "line"))
 		}
-	case verifyToolName:
+	case VerifyToolName:
 		summary = str("command")
 	case "run_bash":
 		summary = str("command")
@@ -199,11 +199,11 @@ func toolArgSummary(name, rawArgs string) (string, []string) {
 	return textfmt.OneLine(summary), flags
 }
 
-// renderToolHeader is the "● Name(summary)" line for a tool call, fitted to width.
-func renderToolHeader(call provider.ToolCall, width int) string {
+// RenderToolHeader is the "● Name(summary)" line for a tool call, fitted to width.
+func RenderToolHeader(call provider.ToolCall, width int) string {
 	g := style.Glyphs()
-	name := textfmt.EscapeControls(toolDisplayName(call.Name))
-	summary, flags := toolArgSummary(call.Name, call.Arguments)
+	name := textfmt.EscapeControls(ToolDisplayName(call.Name))
+	summary, flags := ToolArgSummary(call.Name, call.Arguments)
 	summary = textfmt.EscapeControls(summary)
 	flagText := ""
 	if len(flags) > 0 {
@@ -229,14 +229,14 @@ func renderToolHeader(call provider.ToolCall, width int) string {
 	return line + style.Subtle.Render(flagText)
 }
 
-// renderToolResult is the block shown under a tool header once the call finishes.
-func renderToolResult(call provider.ToolCall, output string, err error, elapsed time.Duration, width int) string {
-	return renderToolResultLimit(call, output, err, elapsed, width, 0)
+// RenderToolResult is the block shown under a tool header once the call finishes.
+func RenderToolResult(call provider.ToolCall, output string, err error, elapsed time.Duration, width int) string {
+	return RenderToolResultLimit(call, output, err, elapsed, width, 0)
 }
 
-// renderToolResultLimit is renderToolResult showing up to limit lines of the output;
+// RenderToolResultLimit is RenderToolResult showing up to limit lines of the output;
 // zero means the usual preview.
-func renderToolResultLimit(call provider.ToolCall, output string, err error, elapsed time.Duration, width, limit int) string {
+func RenderToolResultLimit(call provider.ToolCall, output string, err error, elapsed time.Duration, width, limit int) string {
 	var first string
 	var body []string
 	var diff bool
@@ -349,7 +349,7 @@ func summarizeToolOutput(call provider.ToolCall, output string) (string, []strin
 			lines := strings.Split(rest, "\n")
 			return lines[0], lines[1:], false
 		}
-	case verifyToolName:
+	case VerifyToolName:
 		// It runs through run_bash's runner; a failure is shown as an error instead.
 		if strings.HasPrefix(header, "Bash output for ") {
 			return "Passed", strings.Split(rest, "\n"), false
@@ -475,6 +475,22 @@ func layoutToolResult(first string, body []string, limit int, diff bool, width i
 func styleDiffLine(line string) string {
 	switch {
 	case strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "..."):
+		return style.Subtle.Render(line)
+	case strings.HasPrefix(line, "+"):
+		return style.DiffAdded.Render(line)
+	case strings.HasPrefix(line, "-"):
+		return style.DiffRemoved.Render(line)
+	default:
+		return style.Muted.Render(line)
+	}
+}
+
+// RenderDiffLine styles one line of git diff output with the diff roles.
+func RenderDiffLine(line string) string {
+	switch {
+	case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"), strings.HasPrefix(line, "diff --git"), strings.HasPrefix(line, "index "):
+		return style.Strong.Render(line)
+	case strings.HasPrefix(line, "@@"):
 		return style.Subtle.Render(line)
 	case strings.HasPrefix(line, "+"):
 		return style.DiffAdded.Render(line)

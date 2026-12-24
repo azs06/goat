@@ -14,6 +14,7 @@ import (
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/testutil"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // fakeVerify records its runs and fails the first failures of them.
@@ -252,7 +253,7 @@ func TestVerifyRunsTheRealCommandAfterAChange(t *testing.T) {
 	// Both runs are recorded, so /output shows them.
 	entries, _ := history.Load()
 	runs := history.RecentToolRuns(entries)
-	if len(runs) != 4 || runs[0].Call.ToolName != verifyToolName || runs[0].Output.Status != "ok" || runs[2].Call.ToolName != verifyToolName || runs[2].Output.Status != "error" {
+	if len(runs) != 4 || runs[0].Call.ToolName != ui.VerifyToolName || runs[0].Output.Status != "ok" || runs[2].Call.ToolName != ui.VerifyToolName || runs[2].Output.Status != "error" {
 		t.Fatalf("expected the verify runs in history, got %+v", runs)
 	}
 
@@ -260,7 +261,7 @@ func TestVerifyRunsTheRealCommandAfterAChange(t *testing.T) {
 	cfg.planMode = true
 	fake.Responses = testutil.WriteAndEnd("plan")
 	captureActivity(t, func() { runPrompt(context.Background(), cfg, "plan it") })
-	if after := history.RecentToolRuns(mustHistory(t)); after[0].Call.ToolName == verifyToolName {
+	if after := history.RecentToolRuns(mustHistory(t)); after[0].Call.ToolName == ui.VerifyToolName {
 		t.Fatalf("expected no verify run in plan mode, got %+v", after[0])
 	}
 }

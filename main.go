@@ -12,6 +12,7 @@ import (
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/terminal"
+	"github.com/azs06/goat/internal/ui"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -54,7 +55,7 @@ func main() {
 	workspace.ProtectDir(workspace.StateHome(), "goat's state directory, with the history and undo snapshots")
 	// Read at package initialization, before the files loaded.
 	style.Detect()
-	reducedMotion = settings.EnvFlag("GOAT_REDUCED_MOTION")
+	ui.ReducedMotion = settings.EnvFlag("GOAT_REDUCED_MOTION")
 	// Without a key, an interactive session still starts, so /login can add one.
 	keyless := len(provider.AvailableNames()) == 0
 	if keylessStartFails(keyless, opts.print, terminal.StdinIsTerminal()) {
@@ -65,24 +66,24 @@ func main() {
 		log.Fatal(settings.NoKeyMessage())
 	}
 
-	provider.Warnf = warnf
-	history.Warnf = warnf
+	provider.Warnf = ui.Warnf
+	history.Warnf = ui.Warnf
 	workspace.Warnf = workspaceWarnf
-	terminal.Warnf = warnf
-	applyTheme()
+	terminal.Warnf = ui.Warnf
+	ui.ApplyTheme()
 	for _, warning := range append(envWarnings, settings.EndpointNotices()...) {
-		warnf("%s", warning)
+		ui.Warnf("%s", warning)
 	}
 	// Before the session is read: an older goat kept it in the workspace.
 	migrateLegacyState(opts.print)
 	cfg := loadConfig(opts)
-	cfg.input = newLineReader(os.Stdin)
-	cfg.promptHistory = loadPromptHistory()
+	cfg.input = ui.NewLineReader(os.Stdin)
+	cfg.promptHistory = ui.LoadPromptHistory()
 	cfg.interactive = terminal.StdinIsTerminal()
-	cfg.approver = &bashApprover{input: cfg.input, interactive: cfg.interactive}
-	cfg.approver.autoApprove.Store(opts.autoApprove || settings.EnvFlag("GOAT_AUTO_APPROVE_BASH"))
-	cfg.approver.sessionAutoApprove.Store(cfg.approver.autoApprove.Load())
-	argumentCompletions = commandArgumentCompletions(cfg)
+	cfg.approver = &ui.Approver{Input: cfg.input, Interactive: cfg.interactive}
+	cfg.approver.AutoApprove.Store(opts.autoApprove || settings.EnvFlag("GOAT_AUTO_APPROVE_BASH"))
+	cfg.approver.SessionAutoApprove.Store(cfg.approver.AutoApprove.Load())
+	ui.ArgumentCompletions = commandArgumentCompletions(cfg)
 	projectInstructions = projectInstructionsText
 	// Before the exit paths are set up, so every one of them stops the agents.
 	startAgents(cfg, opts.print)
@@ -91,7 +92,7 @@ func main() {
 	if opts.print {
 		// A one-shot run never asks anything: stdin may hold the prompt itself.
 		cfg.interactive = false
-		cfg.approver.interactive = false
+		cfg.approver.Interactive = false
 		cfg.oneShot = true
 		code := runOneShot(cfg, opts)
 		stopBackgroundOnExit(os.Stderr)
@@ -100,12 +101,12 @@ func main() {
 	}
 	if opts.prompt != "" {
 		// A prompt on the command line runs first, as if it had been queued.
-		enqueue(opts.prompt)
+		ui.Enqueue(opts.prompt)
 	}
 
 	printWelcome(cfg)
 	if keyless {
-		fmt.Println(formatWarning(keylessNotice()))
+		fmt.Println(ui.FormatWarning(keylessNotice()))
 	}
 	runInteractive(cfg)
 }

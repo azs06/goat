@@ -23,6 +23,7 @@ import (
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 	"github.com/azs06/goat/internal/workspace"
 	"go.uber.org/goleak"
 )
@@ -451,8 +452,8 @@ func TestSubagentApprovalsAreAskedOnMainForEachAgent(t *testing.T) {
 	})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
 	input := &scriptedLines{t: t, lines: []string{"always\n", "y\n", "n\n"}}
-	cfg.input = newLineReader(input)
-	cfg.approver = &bashApprover{input: cfg.input, interactive: true}
+	cfg.input = ui.NewLineReader(input)
+	cfg.approver = &ui.Approver{Input: cfg.input, Interactive: true}
 
 	// spawnAndServe runs a foreground agent: the spawn itself answers its approvals.
 	spawn := func(label, prompt string) string {
@@ -484,8 +485,8 @@ func TestSubagentApprovalsAreAskedOnMainForEachAgent(t *testing.T) {
 		t.Fatalf("expected one answer read for alpha, got %d", got)
 	}
 	alpha, _ := h.m.Get("a1")
-	if !alpha.AutoApprove.Load() || cfg.approver.autoApprove.Load() {
-		t.Fatalf("expected always to apply to a1 only (a1 %v, main %v)", alpha.AutoApprove.Load(), cfg.approver.autoApprove.Load())
+	if !alpha.AutoApprove.Load() || cfg.approver.AutoApprove.Load() {
+		t.Fatalf("expected always to apply to a1 only (a1 %v, main %v)", alpha.AutoApprove.Load(), cfg.approver.AutoApprove.Load())
 	}
 
 	spawn("beta work", "[[beta]] write two more")
@@ -517,7 +518,7 @@ func TestSubagentApprovalWaitsForMainBetweenTurns(t *testing.T) {
 		},
 	})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
-	cfg.input = newLineReader(&scriptedLines{t: t, lines: []string{"y\n"}})
+	cfg.input = ui.NewLineReader(&scriptedLines{t: t, lines: []string{"y\n"}})
 	if _, err := h.Spawn(context.Background(), tools.SpawnRequest{Description: "background job", Prompt: "[[bg]] write it", Mode: tools.AgentModeGeneral, Background: true}); err != nil {
 		t.Fatal(err)
 	}

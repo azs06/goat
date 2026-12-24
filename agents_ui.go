@@ -15,6 +15,7 @@ import (
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // This file is the subagents' part of the interface: the footer badge, the /agents
@@ -24,7 +25,7 @@ import (
 // lines from the key capture of the command it runs in, the same queue a turn uses.
 
 func init() {
-	liveFooterParts = func(parts []string) []string { return withAgentsPart(parts, agentsFooterPart()) }
+	ui.LiveFooterParts = func(parts []string) []string { return withAgentsPart(parts, agentsFooterPart()) }
 }
 
 // agentsFooterPart is the footer's subagents badge, such as "2 agents running · 1 needs
@@ -72,17 +73,17 @@ func withAgentsPart(parts []string, part string) []string {
 // promptEvents wakes the idle prompt when an agent changes. The prompt gives way when
 // an agent finished or, with nothing typed, when one asks to run a command; otherwise
 // it only redraws the footer.
-func (h *agentHost) promptEvents(footer func() string) *promptEvents {
+func (h *agentHost) promptEvents(footer func() string) *ui.PromptEvents {
 	if h == nil {
 		return nil
 	}
-	return &promptEvents{
-		changed: h.m.Changed(),
-		pending: h.m.Broker.Pending(),
-		interrupt: func(empty bool) bool {
+	return &ui.PromptEvents{
+		Changed: h.m.Changed(),
+		Pending: h.m.Broker.Pending(),
+		Interrupt: func(empty bool) bool {
 			return h.m.NoticeCount() > 0 || (empty && h.m.Broker.Len() > 0)
 		},
-		footer: footer,
+		Footer: footer,
 	}
 }
 
@@ -92,17 +93,17 @@ func (h *agentHost) promptEvents(footer func() string) *promptEvents {
 // meanwhile asks first. Ctrl-C declines rather than ending goat.
 func serveIdleApprovals(cfg *config) {
 	h := cfg.agents
-	if h == nil || h.m.Broker.Len() == 0 || cfg.input != nil && cfg.input.partial != "" {
+	if h == nil || h.m.Broker.Len() == 0 || cfg.input != nil && cfg.input.Partial != "" {
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	err := runWithInputGuard(false, func() error {
+	err := ui.RunWithInputGuard(false, func() error {
 		h.serveApprovals(ctx, cfg)
 		return nil
 	})
 	if err != nil {
-		warnf("%v", err)
+		ui.Warnf("%v", err)
 	}
 }
 
@@ -177,8 +178,8 @@ func agentGroup(info subagent.Info) string {
 // agentPickerOptions are the rows of the /agents picker: main first, then the agents
 // grouped as running, needing approval and finished. ids holds each row's agent id,
 // "" for main.
-func agentPickerOptions(infos []subagent.Info, now time.Time) (options []selectOption, ids []string) {
-	options = append(options, selectOption{label: "main", hint: "the main conversation", current: true})
+func agentPickerOptions(infos []subagent.Info, now time.Time) (options []ui.Option, ids []string) {
+	options = append(options, ui.Option{Label: "main", Hint: "the main conversation", Current: true})
 	ids = append(ids, "")
 	dot := " " + style.Glyphs().Dot + " "
 	for _, group := range []string{"Running", "Needs approval", "Finished"} {
@@ -190,7 +191,7 @@ func agentPickerOptions(infos []subagent.Info, now time.Time) (options []selectO
 			if detail := agentDetail(info, 60); detail != "" {
 				hint += dot + detail
 			}
-			options = append(options, selectOption{label: info.ID + "  " + textfmt.EscapeControls(textfmt.OneLine(info.Label)), hint: hint, group: group})
+			options = append(options, ui.Option{Label: info.ID + "  " + textfmt.EscapeControls(textfmt.OneLine(info.Label)), Hint: hint, Group: group})
 			ids = append(ids, info.ID)
 		}
 	}
@@ -234,13 +235,13 @@ func commandAgents(ctx context.Context, c *config, args []string) error {
 	if len(args) == 0 {
 		infos := h.m.List()
 		if len(infos) == 0 {
-			fmt.Println(formatNotice("No subagents yet; the model starts them with spawn_agent."))
+			fmt.Println(ui.FormatNotice("No subagents yet; the model starts them with spawn_agent."))
 			return nil
 		}
 		options, ids := agentPickerOptions(infos, time.Now())
-		chosen, err := selectOptionInteractive(ctx, c.keys(), "Subagents", options)
+		chosen, err := ui.Select(ctx, c.keys(), "Subagents", options)
 		switch {
-		case errors.Is(err, errSelectorUnavailable):
+		case errors.Is(err, ui.ErrSelectorUnavailable):
 			fmt.Println(renderAgentsTable(infos, time.Now()))
 			fmt.Println("/agents <id> shows an agent's work and sends it messages; /agents log <id> shows its whole transcript.")
 			return nil
@@ -260,7 +261,7 @@ func commandAgents(ctx context.Context, c *config, args []string) error {
 		if err != nil {
 			return err
 		}
-		return showLong(ctx, c.keys(), text)
+		return ui.ShowLong(ctx, c.keys(), text)
 	case "stop":
 		if len(args) != 2 {
 			return errors.New("use /agents stop <id> or /agents stop all")
@@ -289,7 +290,7 @@ func (h *agentHost) attachOrLog(ctx context.Context, c *config, id string) error
 		if err != nil {
 			return err
 		}
-		return showLong(ctx, c.keys(), text)
+		return ui.ShowLong(ctx, c.keys(), text)
 	}
 	return err
 }
@@ -318,16 +319,16 @@ func (h *agentHost) stopFromUser(target string) error {
 			}
 		}
 		if len(stopped) == 0 {
-			fmt.Println(formatNotice("No subagent is running."))
+			fmt.Println(ui.FormatNotice("No subagent is running."))
 			return nil
 		}
-		fmt.Println(formatSuccess("Stopped " + strings.Join(stopped, ", ") + "."))
+		fmt.Println(ui.FormatSuccess("Stopped " + strings.Join(stopped, ", ") + "."))
 		return nil
 	}
 	if err := h.m.Stop(target); err != nil {
 		return err
 	}
-	fmt.Println(formatSuccess("Stopped " + target + "; /agents " + target + " can still send it a message."))
+	fmt.Println(ui.FormatSuccess("Stopped " + target + "; /agents " + target + " can still send it a message."))
 	return nil
 }
 
@@ -335,10 +336,10 @@ func (h *agentHost) dismissFromUser(target string) error {
 	if strings.EqualFold(target, "finished") {
 		ids := h.m.DismissFinished()
 		if len(ids) == 0 {
-			fmt.Println(formatNotice("No finished subagent to dismiss."))
+			fmt.Println(ui.FormatNotice("No finished subagent to dismiss."))
 			return nil
 		}
-		fmt.Println(formatSuccess("Dismissed " + strings.Join(ids, ", ") + "; /agents log <id> still shows their transcripts."))
+		fmt.Println(ui.FormatSuccess("Dismissed " + strings.Join(ids, ", ") + "; /agents log <id> still shows their transcripts."))
 		return nil
 	}
 	if err := h.m.Dismiss(target); err != nil {
@@ -347,7 +348,7 @@ func (h *agentHost) dismissFromUser(target string) error {
 		}
 		return err
 	}
-	fmt.Println(formatSuccess("Dismissed " + target + "; /agents log " + target + " still shows its transcript."))
+	fmt.Println(ui.FormatSuccess("Dismissed " + target + "; /agents log " + target + " still shows its transcript."))
 	return nil
 }
 
@@ -394,15 +395,15 @@ func renderAgentLogEntry(entry history.Entry) string {
 		}
 		return renderAgentEvent(subagent.Event{Kind: subagent.EventText, Text: textfmt.EscapeControls(entry.Content)})
 	case "tool_call":
-		return textfmt.Indent(renderToolHeader(call, toolRenderWidth()-len(nestedIndent)), nestedIndent) + "\n"
+		return textfmt.Indent(ui.RenderToolHeader(call, ui.ToolRenderWidth()-len(nestedIndent)), nestedIndent) + "\n"
 	case "tool_output":
 		var err error
 		if entry.Status != "" && entry.Status != "ok" {
 			err = errors.New(entry.Status)
 		}
-		return textfmt.Indent(renderToolResult(call, textfmt.EscapeControls(entry.Content), err, 0, toolRenderWidth()-len(nestedIndent)), nestedIndent) + "\n"
+		return textfmt.Indent(ui.RenderToolResult(call, textfmt.EscapeControls(entry.Content), err, 0, ui.ToolRenderWidth()-len(nestedIndent)), nestedIndent) + "\n"
 	case "error":
-		return textfmt.Indent(formatError(textfmt.EscapeControls(entry.Content)), nestedIndent) + "\n"
+		return textfmt.Indent(ui.FormatError(textfmt.EscapeControls(entry.Content)), nestedIndent) + "\n"
 	}
 	return ""
 }
@@ -413,7 +414,7 @@ func agentDivider(info subagent.Info, what string) string {
 	g := style.Glyphs()
 	rule := g.HLine + g.HLine
 	text := rule + " " + info.ID + " " + g.Dot + " " + textfmt.EscapeControls(textfmt.OneLine(info.Label)) + " " + g.Dot + " " + info.Mode + " " + rule + " " + what
-	return style.Subtle.Render(style.TruncateToWidth(text, max(terminalWidth()-1, 20)))
+	return style.Subtle.Render(style.TruncateToWidth(text, max(ui.TerminalWidth()-1, 20)))
 }
 
 // attachReplay is how many recent events attaching shows.
@@ -474,15 +475,15 @@ func (h *agentHost) attach(ctx context.Context, cfg *config, a *subagent.Agent) 
 		defer cancel()
 		defer redirectInterrupt(cancel)()
 		// What is typed here is for the agent, not commands for main's pause.
-		defer setMidTurn(setMidTurn(false))
-		defer setTurnStatus("")
+		defer ui.SetMidTurn(ui.SetMidTurn(false))
+		defer ui.SetTurnStatus("")
 	}
 	defer h.m.SetAttached("")
 	// Lines queued, and the line typed, before the view opened were meant for main:
 	// they wait, and go to main as they would have once the view closes. Ctrl-C sends
 	// nothing, so after it the queued lines wait in the prompt instead.
-	held := holdQueuedInput()
-	defer func() { restoreQueuedInput(held, ctx.Err() != nil) }()
+	held := ui.HoldQueuedInput()
+	defer func() { ui.RestoreQueuedInput(held, ctx.Err() != nil) }()
 	for {
 		h.m.SetAttached(a.ID)
 		next, err := h.attachOnce(ctx, cfg, a)
@@ -491,7 +492,7 @@ func (h *agentHost) attach(ctx context.Context, cfg *config, a *subagent.Agent) 
 		}
 		other, err := h.m.Get(next)
 		if err != nil {
-			showAgentActivity(formatError(err.Error()) + "\n")
+			showAgentActivity(ui.FormatError(err.Error()) + "\n")
 			continue
 		}
 		a = other
@@ -501,10 +502,10 @@ func (h *agentHost) attach(ctx context.Context, cfg *config, a *subagent.Agent) 
 // attachOnce is the attach view of one agent. It returns the id of the agent to switch
 // to, or "" when the user went back to main.
 func (h *agentHost) attachOnce(ctx context.Context, cfg *config, a *subagent.Agent) (string, error) {
-	if !capturingKeys() || !style.Enabled() {
+	if !ui.CapturingKeys() || !style.Enabled() {
 		return h.attachPlain(ctx, cfg, a)
 	}
-	stopSpinner()
+	ui.StopSpinner()
 	dot := " " + style.Glyphs().Dot + " "
 	what := "type to message" + dot + "/stop interrupts" + dot + "/back or Ctrl-C returns"
 	hint := "type a message for " + a.ID + dot + "/back returns"
@@ -512,17 +513,17 @@ func (h *agentHost) attachOnce(ctx context.Context, cfg *config, a *subagent.Age
 		// Main's turn waits on this view, on main's goroutine; the agents do not.
 		what = "main's turn paused" + dot + what
 		hint = "type a message for " + a.ID + dot + "/back returns to main's turn"
-		setTurnStatus("attached to " + a.ID + dot + "main's turn paused")
+		ui.SetTurnStatus("attached to " + a.ID + dot + "main's turn paused")
 	}
 	replay, cursor := replayAgent(a, what)
 	h.noteShown(a.ID, cursor)
 	fmt.Print("\n" + replay)
-	setQueueHint(hint)
-	defer setQueueHint("")
-	startSpinnerHint(attachLabel(a), "ctrl-c returns to main")
+	ui.SetQueueHint(hint)
+	defer ui.SetQueueHint("")
+	ui.StartSpinnerHint(attachLabel(a), "ctrl-c returns to main")
 	// Lines not handled yet go back to the input, so nothing typed here reaches main.
-	defer returnQueuedLinesToEditor()
-	defer stopSpinner()
+	defer ui.ReturnQueuedLinesToEditor()
+	defer ui.StopSpinner()
 
 	ring := a.Ring()
 	var notify <-chan struct{}
@@ -532,21 +533,21 @@ func (h *agentHost) attachOnce(ctx context.Context, cfg *config, a *subagent.Age
 	for {
 		h.showAttached(a, ring, &cursor)
 		if ctx.Err() != nil {
-			stopSpinner()
-			fmt.Fprintln(activityOut, formatNotice("Back on main; "+a.ID+" keeps going (/agents "+a.ID+" returns)."))
+			ui.StopSpinner()
+			fmt.Fprintln(ui.ActivityOut, ui.FormatNotice("Back on main; "+a.ID+" keeps going (/agents "+a.ID+" returns)."))
 			return "", nil
 		}
 		// As at the idle prompt, an approval waits while the user has text typed: the
 		// rest of the line would become its answer. Emptying the line wakes this loop.
-		if h.m.Broker.Len() > 0 && queueEditorEmpty() {
+		if h.m.Broker.Len() > 0 && ui.QueueEditorEmpty() {
 			h.serveApprovals(ctx, cfg)
 			continue
 		}
-		if line, ok := takeQueuedLine(); ok {
+		if line, ok := ui.TakeQueuedLine(); ok {
 			switch action, target := h.attachLine(ctx, cfg, a, line); action {
 			case attachBack:
-				stopSpinner()
-				fmt.Fprintln(activityOut, formatNotice("Back on main."))
+				ui.StopSpinner()
+				fmt.Fprintln(ui.ActivityOut, ui.FormatNotice("Back on main."))
 				return "", nil
 			case attachSwitch:
 				return target, nil
@@ -556,7 +557,7 @@ func (h *agentHost) attachOnce(ctx context.Context, cfg *config, a *subagent.Age
 		select {
 		case <-notify:
 		case <-h.m.Broker.Pending():
-		case <-lineQueued:
+		case <-ui.LineQueued:
 		case <-h.m.Changed():
 		case <-ctx.Done():
 		}
@@ -588,7 +589,7 @@ func (h *agentHost) showAttached(a *subagent.Agent, ring *subagent.EventRing, cu
 			h.noteShown(a.ID, *cursor)
 		}
 	}
-	relabelSpinner(attachLabel(a))
+	ui.RelabelSpinner(attachLabel(a))
 }
 
 // attachLine handles one line typed in the attach view: text goes to the agent, /back
@@ -604,29 +605,29 @@ func (h *agentHost) attachLine(ctx context.Context, cfg *config, a *subagent.Age
 		return attachBack, ""
 	case "/stop":
 		if !a.State().Busy() {
-			say(formatNotice(a.ID + " is not running."))
+			say(ui.FormatNotice(a.ID + " is not running."))
 			return attachStay, ""
 		}
 		a.InterruptTurn(subagent.ErrUserInterrupt)
-		say(formatNotice("Interrupting " + a.ID + "; it keeps its conversation."))
+		say(ui.FormatNotice("Interrupting " + a.ID + "; it keeps its conversation."))
 		return attachStay, ""
 	}
 	if strings.HasPrefix(text, "!") {
-		say(formatNotice("commands act on the main conversation; /back first"))
+		say(ui.FormatNotice("commands act on the main conversation; /back first"))
 		return attachStay, ""
 	}
 	if strings.HasPrefix(text, "/") {
 		cmd, args, err := lookupCommand(text)
 		if err != nil {
-			say(formatError(err.Error()))
+			say(ui.FormatError(err.Error()))
 			return attachStay, ""
 		}
 		if cmd != nil {
-			if cmd.name == "agents" && len(args) == 0 {
+			if cmd.Name == "agents" && len(args) == 0 {
 				say(renderAgentsTable(h.m.List(), time.Now()))
 				return attachStay, ""
 			}
-			if cmd.name == "agents" && len(args) == 1 {
+			if cmd.Name == "agents" && len(args) == 1 {
 				if args[0] == a.ID {
 					return attachStay, ""
 				}
@@ -634,13 +635,13 @@ func (h *agentHost) attachLine(ctx context.Context, cfg *config, a *subagent.Age
 					return attachSwitch, args[0]
 				}
 			}
-			if !attachReadOnly[cmd.name] {
-				say(formatNotice("commands act on the main conversation; /back first"))
+			if !attachReadOnly[cmd.Name] {
+				say(ui.FormatNotice("commands act on the main conversation; /back first"))
 				return attachStay, ""
 			}
-			resume := pauseSpinner()
+			resume := ui.PauseSpinner()
 			if err := cmd.callback(ctx, cfg, args); err != nil {
-				fmt.Println(formatError(err.Error()))
+				fmt.Println(ui.FormatError(err.Error()))
 			}
 			resume()
 			return attachStay, ""
@@ -649,9 +650,9 @@ func (h *agentHost) attachLine(ctx context.Context, cfg *config, a *subagent.Age
 	note, err := h.sendFromUser(a, text)
 	switch {
 	case err != nil:
-		say(formatError(err.Error()))
+		say(ui.FormatError(err.Error()))
 	case note != "":
-		say(formatNotice(note))
+		say(ui.FormatNotice(note))
 	}
 	return attachStay, ""
 }

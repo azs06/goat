@@ -13,13 +13,14 @@ import (
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // commandModel lists the models of providers that have an API key and switches to the
 // chosen one. With no argument on a terminal it asks for a choice.
 func commandModel(ctx context.Context, c *config, args []string) error {
 	if len(provider.AvailableNames()) == 0 {
-		fmt.Println(formatWarning(keylessNotice()))
+		fmt.Println(ui.FormatWarning(keylessNotice()))
 		return nil
 	}
 	if len(args) == 1 && strings.EqualFold(args[0], "list") {
@@ -30,10 +31,10 @@ func commandModel(ctx context.Context, c *config, args []string) error {
 		return switchModel(ctx, c, strings.Join(args, " "))
 	}
 
-	if picked, err := pickModelInteractive(ctx, c, provider.ModelChoices(c.model, nil), true); !errors.Is(err, errSelectorUnavailable) {
+	if picked, err := pickModelInteractive(ctx, c, provider.ModelChoices(c.model, nil), true); !errors.Is(err, ui.ErrSelectorUnavailable) {
 		if err != nil || picked.IsZero() {
 			if err == nil {
-				fmt.Println(formatNotice(fmt.Sprintf("Keeping %s.", c.model)))
+				fmt.Println(ui.FormatNotice(fmt.Sprintf("Keeping %s.", c.model)))
 			}
 			return err
 		}
@@ -48,7 +49,7 @@ func commandModel(ctx context.Context, c *config, args []string) error {
 
 	answer, err := c.ask(ctx, "Select a model by number or name (Enter keeps the current one): ")
 	if err != nil || answer == "" {
-		fmt.Println(formatNotice(fmt.Sprintf("Keeping %s.", c.model)))
+		fmt.Println(ui.FormatNotice(fmt.Sprintf("Keeping %s.", c.model)))
 		return nil
 	}
 	return switchModel(ctx, c, answer)
@@ -71,17 +72,17 @@ func pickModel(c *config, raw string) (provider.Model, error) {
 }
 
 // pickModelInteractive lets the user choose from choices with the arrow keys. It
-// returns the zero model when they cancel, and errSelectorUnavailable when there is
+// returns the zero model when they cancel, and ui.ErrSelectorUnavailable when there is
 // no interactive terminal. offerMore adds an entry that fetches the full model lists.
 func pickModelInteractive(ctx context.Context, c *config, choices []provider.Model, offerMore bool) (provider.Model, error) {
-	options := make([]selectOption, 0, len(choices)+1)
+	options := make([]ui.Option, 0, len(choices)+1)
 	for _, choice := range choices {
-		options = append(options, selectOption{label: choice.ID, hint: modelHints[choice.ID], group: choice.Provider, current: choice == c.model})
+		options = append(options, ui.Option{Label: choice.ID, Hint: modelHints[choice.ID], Group: choice.Provider, Current: choice == c.model})
 	}
 	if offerMore {
-		options = append(options, selectOption{label: moreModelsLabel, hint: "asks each provider for its list"})
+		options = append(options, ui.Option{Label: moreModelsLabel, Hint: "asks each provider for its list"})
 	}
-	chosen, err := selectOptionInteractive(ctx, c.keys(), "Switch model", options)
+	chosen, err := ui.Select(ctx, c.keys(), "Switch model", options)
 	if err != nil || chosen < 0 {
 		return provider.Model{}, err
 	}
@@ -132,7 +133,7 @@ func switchModel(ctx context.Context, c *config, raw string) error {
 		return err
 	}
 	if target == c.model {
-		fmt.Println(formatNotice(fmt.Sprintf("Already using %s.", target)))
+		fmt.Println(ui.FormatNotice(fmt.Sprintf("Already using %s.", target)))
 		return nil
 	}
 	if err := provider.Unavailable(target.Provider); err != nil {
@@ -155,9 +156,9 @@ func switchModel(ctx context.Context, c *config, raw string) error {
 			restoreSavedConversation(c, saved)
 		}
 		saveSession(c)
-		fmt.Println(formatSuccess(fmt.Sprintf("Switched to %s.", target)))
+		fmt.Println(ui.FormatSuccess(fmt.Sprintf("Switched to %s.", target)))
 		if c.keptPrevious {
-			fmt.Println(formatNotice("New conversation; /resume brings back the previous one."))
+			fmt.Println(ui.FormatNotice("New conversation; /resume brings back the previous one."))
 		}
 		printModelLine(c)
 		return nil
@@ -168,7 +169,7 @@ func switchModel(ctx context.Context, c *config, raw string) error {
 	if target.Provider == c.model.Provider && c.conversation.conversation.Fits(target) {
 		c.model = target
 		saveSession(c)
-		fmt.Println(formatSuccess(fmt.Sprintf("Switched to %s; the conversation continues.", target)))
+		fmt.Println(ui.FormatSuccess(fmt.Sprintf("Switched to %s; the conversation continues.", target)))
 		printModelLine(c)
 		return nil
 	}
@@ -176,19 +177,19 @@ func switchModel(ctx context.Context, c *config, raw string) error {
 	if c.conversation.conversation.IsEmpty() && len(c.conversation.pendingToolResults) == 0 {
 		c.model = target
 		saveSession(c)
-		fmt.Println(formatSuccess(fmt.Sprintf("Switched to %s.", target)))
+		fmt.Println(ui.FormatSuccess(fmt.Sprintf("Switched to %s.", target)))
 		printModelLine(c)
 		return nil
 	}
 
-	fmt.Println(formatNotice(fmt.Sprintf("Carrying the conversation over to %s...", target)))
+	fmt.Println(ui.FormatNotice(fmt.Sprintf("Carrying the conversation over to %s...", target)))
 	next, summary, err := compactConversation(ctx, p, target.ID, "")
 	if err != nil {
 		return fmt.Errorf("could not carry the conversation over to %s, so the model was not changed: %w (use /clear first to switch without it)", target, err)
 	}
 	previous := c.model
 	carryOverToModel(c, target, next, summary)
-	fmt.Println(formatSuccess(fmt.Sprintf("Switched to %s with a summary of the conversation. /resume brings back the full %s one.", target, previous)))
+	fmt.Println(ui.FormatSuccess(fmt.Sprintf("Switched to %s with a summary of the conversation. /resume brings back the full %s one.", target, previous)))
 	printModelLine(c)
 	return nil
 }
@@ -196,8 +197,8 @@ func switchModel(ctx context.Context, c *config, raw string) error {
 // liveModels asks every provider with credentials for its models.
 func liveModels(ctx context.Context, c *config) map[string][]string {
 	live := map[string][]string{}
-	startSpinner("Listing models")
-	defer stopSpinner()
+	ui.StartSpinner("Listing models")
+	defer ui.StopSpinner()
 	for _, name := range provider.AvailableNames() {
 		if entry, ok := provider.LookupEntry(name); ok && len(entry.Models) > 0 {
 			// The picker offers only the models the entry lists.
@@ -211,7 +212,7 @@ func liveModels(ctx context.Context, c *config) map[string][]string {
 		models, err := provider.ListModels(listCtx)
 		cancel()
 		if err != nil {
-			warnf("could not list %s models: %v", name, textfmt.ShortError(err))
+			ui.Warnf("could not list %s models: %v", name, textfmt.ShortError(err))
 		}
 		live[name] = models
 	}
@@ -234,13 +235,13 @@ var modelHints = map[string]string{
 
 func commandEffort(ctx context.Context, c *config, args []string) error {
 	if len(args) == 0 {
-		chosen, err := selectOptionInteractive(ctx, c.keys(), "Reasoning effort for "+c.model.String(), effortOptions(c))
+		chosen, err := ui.Select(ctx, c.keys(), "Reasoning effort for "+c.model.String(), effortOptions(c))
 		switch {
-		case errors.Is(err, errSelectorUnavailable):
+		case errors.Is(err, ui.ErrSelectorUnavailable):
 		case err != nil:
 			return err
 		case chosen < 0:
-			fmt.Println(formatNotice(fmt.Sprintf("Keeping effort %s.", c.reasoningEffort)))
+			fmt.Println(ui.FormatNotice(fmt.Sprintf("Keeping effort %s.", c.reasoningEffort)))
 			return nil
 		default:
 			args = []string{string(provider.EffortLevels[chosen])}
@@ -259,7 +260,7 @@ func commandEffort(ctx context.Context, c *config, args []string) error {
 		}
 		c.reasoningEffort = effort
 		saveSession(c)
-		fmt.Println(formatSuccess("Effort set to "+string(effort)+".") + sent())
+		fmt.Println(ui.FormatSuccess("Effort set to "+string(effort)+".") + sent())
 		printModelLine(c)
 		return nil
 	}
@@ -279,14 +280,14 @@ var effortHints = map[provider.Effort]string{
 	provider.EffortMax:     "as much as the model allows; slowest",
 }
 
-func effortOptions(c *config) []selectOption {
-	options := make([]selectOption, 0, len(provider.EffortLevels))
+func effortOptions(c *config) []ui.Option {
+	options := make([]ui.Option, 0, len(provider.EffortLevels))
 	for _, level := range provider.EffortLevels {
 		hint := effortHints[level]
 		if sent := provider.DescribeEffort(c.cachedProvider(c.model.Provider), c.model, level); sent != string(level) {
 			hint += " · sent as " + sent
 		}
-		options = append(options, selectOption{label: string(level), hint: hint, current: level == c.reasoningEffort})
+		options = append(options, ui.Option{Label: string(level), Hint: hint, Current: level == c.reasoningEffort})
 	}
 	return options
 }

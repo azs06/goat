@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // planModeNote goes in front of each prompt sent in plan mode.
@@ -37,9 +38,9 @@ func commandPlan(ctx context.Context, c *config, args []string) error {
 		c.planMode = !c.planMode
 	}
 	if c.planMode {
-		fmt.Println(formatNotice("Plan mode on: goat reads and plans but changes nothing. ") + style.Muted.Render("/plan again to let it make changes."))
+		fmt.Println(ui.FormatNotice("Plan mode on: goat reads and plans but changes nothing. ") + style.Muted.Render("/plan again to let it make changes."))
 	} else {
-		fmt.Println(formatSuccess("Plan mode off: goat can change files and run commands again."))
+		fmt.Println(ui.FormatSuccess("Plan mode off: goat can change files and run commands again."))
 	}
 	return nil
 }

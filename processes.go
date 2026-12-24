@@ -14,6 +14,7 @@ import (
 
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -49,20 +50,20 @@ func commandProcesses(ctx context.Context, c *config, args []string) error {
 		return stopProcessGroups(groups[n-1 : n])
 	}
 	if len(groups) == 0 {
-		fmt.Println(formatNotice("Nothing goat started is running in the background."))
+		fmt.Println(ui.FormatNotice("Nothing goat started is running in the background."))
 		return nil
 	}
 
-	options := make([]selectOption, 0, len(groups)+1)
+	options := make([]ui.Option, 0, len(groups)+1)
 	for _, group := range groups {
-		options = append(options, selectOption{label: processLabel(group), hint: processHint(group)})
+		options = append(options, ui.Option{Label: processLabel(group), Hint: processHint(group)})
 	}
 	if len(groups) > 1 {
-		options = append(options, selectOption{label: "Stop all", hint: textfmt.Plural(len(groups), "command")})
+		options = append(options, ui.Option{Label: "Stop all", Hint: textfmt.Plural(len(groups), "command")})
 	}
-	chosen, err := selectOptionInteractive(ctx, c.keys(), "Running in the background "+style.Glyphs().Dot+" Enter stops one, Esc keeps them", options)
+	chosen, err := ui.Select(ctx, c.keys(), "Running in the background "+style.Glyphs().Dot+" Enter stops one, Esc keeps them", options)
 	switch {
-	case errors.Is(err, errSelectorUnavailable):
+	case errors.Is(err, ui.ErrSelectorUnavailable):
 		printProcessGroups(groups)
 		return nil
 	case err != nil:
@@ -113,7 +114,7 @@ func stopProcessGroups(groups []workspace.BackgroundGroup) error {
 			failed = append(failed, fmt.Sprintf("%s: %v", processLabel(group), err))
 			continue
 		}
-		fmt.Println(formatSuccess("Stopped " + processLabel(group)))
+		fmt.Println(ui.FormatSuccess("Stopped " + processLabel(group)))
 	}
 	if len(failed) > 0 {
 		return errors.New("could not stop " + strings.Join(failed, "; "))
@@ -142,7 +143,7 @@ func stopBackgroundOnExit(out io.Writer) {
 		for i, group := range groups {
 			labels[i] = processLabel(group)
 		}
-		fmt.Fprintln(out, formatNotice("Stopping what goat left running: "+strings.Join(labels, ", ")))
+		fmt.Fprintln(out, ui.FormatNotice("Stopping what goat left running: "+strings.Join(labels, ", ")))
 	}
 	workspace.StopAllBackground()
 }

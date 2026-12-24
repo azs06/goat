@@ -18,6 +18,7 @@ import (
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // This file joins internal/subagent to the turn loop. A subagent's turn is an ordinary
@@ -99,7 +100,7 @@ func workspaceWarnf(format string, args ...any) {
 		heldWarnings.Unlock()
 		return
 	}
-	warnf(format, args...)
+	ui.Warnf(format, args...)
 }
 
 // showHeldWarnings shows the warnings held for main. Called on main.
@@ -109,7 +110,7 @@ func showHeldWarnings() {
 	heldWarnings.lines = nil
 	heldWarnings.Unlock()
 	for _, line := range lines {
-		warnf("%s", line)
+		ui.Warnf("%s", line)
 	}
 }
 
@@ -234,10 +235,10 @@ func (h *agentHost) childApprover(a *subagent.Agent) func(ctx context.Context, c
 		}
 		if !h.interactive {
 			if h.cfg.approver == nil {
-				return fmt.Errorf("%w: approval needs an interactive terminal", errBashCommandDeclined)
+				return fmt.Errorf("%w: approval needs an interactive terminal", ui.ErrDeclined)
 			}
 			// Not interactive, so it never reads stdin.
-			return h.cfg.approver.approve(ctx, command, workdir)
+			return h.cfg.approver.Approve(ctx, command, workdir)
 		}
 		a.SetState(subagent.WaitingApproval)
 		defer a.SetState(subagent.Running)
@@ -247,7 +248,7 @@ func (h *agentHost) childApprover(a *subagent.Agent) func(ctx context.Context, c
 
 // sessionAutoApprove reports whether the user has auto-approval on for the session.
 func (h *agentHost) sessionAutoApprove() bool {
-	return h.cfg.approver != nil && h.cfg.approver.sessionAutoApprove.Load()
+	return h.cfg.approver != nil && h.cfg.approver.SessionAutoApprove.Load()
 }
 
 // forgetAlways drops every agent's "always", for /approve off.
@@ -285,21 +286,21 @@ func (h *agentHost) serveApprovals(ctx context.Context, cfg *config) {
 			continue
 		}
 		if cfg.input == nil {
-			req.Answer(fmt.Errorf("%w: approval needs an interactive terminal", errBashCommandDeclined))
+			req.Answer(fmt.Errorf("%w: approval needs an interactive terminal", ui.ErrDeclined))
 			continue
 		}
 		// The question ends when the agent stops waiting, too.
 		askCtx, cancel := context.WithCancel(ctx)
 		stop := context.AfterFunc(req.Ctx, cancel)
-		asker := &bashApprover{input: cfg.input, interactive: true, label: renderApprovalLabel(a.ID, a.Label)}
-		err = asker.approve(askCtx, req.Command, req.Workdir)
+		asker := &ui.Approver{Input: cfg.input, Interactive: true, Label: ui.RenderApprovalLabel(a.ID, a.Label)}
+		err = asker.Approve(askCtx, req.Command, req.Workdir)
 		stop()
 		cancel()
-		if err == nil && asker.autoApprove.Load() {
+		if err == nil && asker.AutoApprove.Load() {
 			a.AutoApprove.Store(true)
 		}
 		if err != nil && ctx.Err() != nil {
-			err = fmt.Errorf("%w: the user interrupted the question", errBashCommandDeclined)
+			err = fmt.Errorf("%w: the user interrupted the question", ui.ErrDeclined)
 		}
 		req.Answer(err)
 	}
@@ -405,7 +406,7 @@ func (h *agentHost) follow(ctx context.Context, a *subagent.Agent) (string, erro
 		case <-notify:
 		case <-h.m.Broker.Pending():
 			h.serveApprovals(ctx, h.cfg)
-		case <-lineQueued:
+		case <-ui.LineQueued:
 		case <-parentDone:
 			// The turn was interrupted; it ends soon.
 			parentDone = nil
@@ -413,7 +414,7 @@ func (h *agentHost) follow(ctx context.Context, a *subagent.Agent) (string, erro
 			defer timer.Stop()
 			giveUp = timer.C
 		case <-giveUp:
-			showAgentActivity(formatNotice(a.ID+" is still winding down; it goes on in the background (/agents "+a.ID+").") + "\n")
+			showAgentActivity(ui.FormatNotice(a.ID+" is still winding down; it goes on in the background (/agents "+a.ID+").") + "\n")
 			finished = true
 		}
 	}
@@ -448,7 +449,7 @@ func (h *agentHost) showEvents(a *subagent.Agent, ring *subagent.EventRing, curs
 	if activity == "" {
 		activity = "working"
 	}
-	relabelSpinner(a.ID + " " + style.Glyphs().Dot + " " + activity)
+	ui.RelabelSpinner(a.ID + " " + style.Glyphs().Dot + " " + activity)
 }
 
 // turnEvents returns the agent's events after cursor that belong to the turn done is
@@ -471,11 +472,11 @@ func turnEvents(a *subagent.Agent, ring *subagent.EventRing, cursor uint64, done
 
 // showAgentActivity prints text where tool calls are shown, above the spinner.
 func showAgentActivity(text string) {
-	if activityOut != os.Stdout {
-		fmt.Fprint(activityOut, text)
+	if ui.ActivityOut != os.Stdout {
+		fmt.Fprint(ui.ActivityOut, text)
 		return
 	}
-	printAboveSpinner(text)
+	ui.PrintAboveSpinner(text)
 }
 
 // renderAgentEvent draws one event of a subagent's turn, indented under the tool call
@@ -491,24 +492,24 @@ func renderAgentEventAs(e subagent.Event, id string) string {
 	if id != "" {
 		indent += id + " "
 	}
-	width := toolRenderWidth() - len(indent)
+	width := ui.ToolRenderWidth() - len(indent)
 	call := provider.ToolCall{Name: e.Tool, Arguments: e.Args}
 	switch e.Kind {
 	case subagent.EventText:
 		return textfmt.Indent(strings.TrimRight(e.Text, "\n"), indent) + "\n"
 	case subagent.EventToolStart:
-		return textfmt.Indent(renderToolHeader(call, width), indent) + "\n"
+		return textfmt.Indent(ui.RenderToolHeader(call, width), indent) + "\n"
 	case subagent.EventToolResult:
 		var err error
 		if e.Err != "" {
 			err = errors.New(e.Err)
 		}
-		first, _, _ := strings.Cut(renderToolResult(call, e.Output, err, e.Elapsed, width), "\n")
+		first, _, _ := strings.Cut(ui.RenderToolResult(call, e.Output, err, e.Elapsed, width), "\n")
 		return indent + first + "\n"
 	case subagent.EventUser:
 		return textfmt.Indent(style.Glyphs().Prompt+" "+e.Text, indent) + "\n"
 	case subagent.EventNotice:
-		return textfmt.Indent(formatNotice(e.Text), indent) + "\n"
+		return textfmt.Indent(ui.FormatNotice(e.Text), indent) + "\n"
 	}
 	return ""
 }
@@ -620,7 +621,7 @@ func (h *agentHost) Wait(ctx context.Context, ids []string, all bool, timeout ti
 	for {
 		// A pause for the commands typed meanwhile.
 		h.serveMidTurn(ctx)
-		res, err := h.m.WaitOrWake(ctx, ids, all, time.Until(deadline), lineQueued)
+		res, err := h.m.WaitOrWake(ctx, ids, all, time.Until(deadline), ui.LineQueued)
 		done = mergeResults(done, res.Done)
 		if errors.Is(err, subagent.ErrWoken) {
 			if ctx.Err() != nil {
@@ -815,7 +816,7 @@ func (h *agentHost) deferVerify(verify func(context.Context) (string, error), pe
 	return func(ctx context.Context) (string, error) {
 		if ids := h.busyWriters(); len(ids) > 0 {
 			*pending = true
-			fmt.Fprintln(activityOut, formatNotice("Not verifying yet: "+strings.Join(ids, ", ")+" may still change the workspace. The verify command runs when the next turn ends; /verify run runs it now."))
+			fmt.Fprintln(ui.ActivityOut, ui.FormatNotice("Not verifying yet: "+strings.Join(ids, ", ")+" may still change the workspace. The verify command runs when the next turn ends; /verify run runs it now."))
 			return "", nil
 		}
 		*pending = false
@@ -841,7 +842,7 @@ func (h *agentHost) noticeLine(n subagent.Notice) string {
 func (h *agentHost) turnNotices() string {
 	showHeldWarnings()
 	return strings.Join(h.takeNotices(func(line string) {
-		showAgentActivity(formatNotice(line) + "\n")
+		showAgentActivity(ui.FormatNotice(line) + "\n")
 	}), "\n\n")
 }
 
@@ -850,7 +851,7 @@ func (h *agentHost) turnNotices() string {
 func collectAgentNotices(cfg *config) {
 	showHeldWarnings()
 	taken := cfg.agents.takeNotices(func(line string) {
-		fmt.Fprintln(activityOut, formatNotice(line))
+		fmt.Fprintln(ui.ActivityOut, ui.FormatNotice(line))
 	})
 	if len(taken) == 0 {
 		return
@@ -892,10 +893,10 @@ func stopAgentsOnExit(out io.Writer) {
 		return
 	}
 	if running, _, _ := h.m.Counts(); running > 0 {
-		fmt.Fprintln(out, formatNotice("Stopping "+textfmt.Plural(running, "subagent")+"."))
+		fmt.Fprintln(out, ui.FormatNotice("Stopping "+textfmt.Plural(running, "subagent")+"."))
 	}
 	if stragglers := h.m.StopAll(h.m.Config().StopTimeout); len(stragglers) > 0 {
-		fmt.Fprintln(out, formatWarning("Subagents still running at exit: "+strings.Join(stragglers, ", ")))
+		fmt.Fprintln(out, ui.FormatWarning("Subagents still running at exit: "+strings.Join(stragglers, ", ")))
 	}
 }
 
@@ -940,7 +941,7 @@ func (s *ringSink) EndText() {
 
 func (s *ringSink) ToolStart(c provider.ToolCall) {
 	s.append(subagent.Event{Kind: subagent.EventToolStart, Tool: c.Name, Args: textfmt.EscapeControls(c.Arguments)})
-	s.a.SetActivity(toolDisplayName(c.Name))
+	s.a.SetActivity(ui.ToolDisplayName(c.Name))
 }
 
 func (s *ringSink) ToolResult(c provider.ToolCall, out string, err error, elapsed time.Duration) {

@@ -11,10 +11,11 @@ import (
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 )
 
 func commandHelp(ctx context.Context, c *config, args []string) error {
-	width := terminalWidth()
+	width := ui.TerminalWidth()
 	paragraph := func(text string) string {
 		if !style.Enabled() {
 			return text
@@ -26,7 +27,7 @@ func commandHelp(ctx context.Context, c *config, args []string) error {
 	fmt.Println(renderHelpTable())
 	if style.Enabled() {
 		fmt.Println(style.Strong.Render("Keys"))
-		fmt.Println(strings.Join(renderShortcuts(width), "\n"))
+		fmt.Println(strings.Join(ui.RenderShortcuts(width), "\n"))
 	}
 	fmt.Println()
 	fmt.Println(paragraph("help, exit, quit, status, compact, undo, tools, history, resume and reset also work without the slash when typed alone."))
@@ -57,24 +58,24 @@ var helpGroups = []struct {
 // helpGroups.
 func renderHelpTable() string {
 	usageWidth := 0
-	for _, cmd := range slashCommands {
-		usageWidth = max(usageWidth, style.VisibleWidth(cmd.usage))
+	for _, cmd := range ui.Commands {
+		usageWidth = max(usageWidth, style.VisibleWidth(cmd.Usage))
 	}
 	indent := strings.Repeat(" ", 2+usageWidth+2)
-	row := func(cmd slashCommand) string {
-		description := cmd.description
-		if len(cmd.aliases) > 0 {
-			aliases := make([]string, len(cmd.aliases))
-			for i, alias := range cmd.aliases {
+	row := func(cmd ui.Command) string {
+		description := cmd.Description
+		if len(cmd.Aliases) > 0 {
+			aliases := make([]string, len(cmd.Aliases))
+			for i, alias := range cmd.Aliases {
 				aliases[i] = "/" + alias
 			}
 			description += " (also " + strings.Join(aliases, ", ") + ")"
 		}
-		lead := "  " + style.PadRight(style.Accent.Render(cmd.usage), usageWidth) + "  "
+		lead := "  " + style.PadRight(style.Accent.Render(cmd.Usage), usageWidth) + "  "
 		if !style.Enabled() {
 			return lead + description
 		}
-		return style.Wrap(style.Muted.Render(description), terminalWidth()-1, lead, indent)
+		return style.Wrap(style.Muted.Render(description), ui.TerminalWidth()-1, lead, indent)
 	}
 
 	var lines []string
@@ -82,7 +83,7 @@ func renderHelpTable() string {
 	for _, group := range helpGroups {
 		var rows []string
 		for _, name := range group.names {
-			if cmd, ok := slashCommands[name]; ok {
+			if cmd, ok := ui.Commands[name]; ok {
 				rows = append(rows, row(cmd))
 				listed[name] = true
 			}
@@ -96,7 +97,7 @@ func renderHelpTable() string {
 		}
 	}
 	var others []string
-	for name := range slashCommands {
+	for name := range ui.Commands {
 		if !listed[name] {
 			others = append(others, name)
 		}
@@ -105,7 +106,7 @@ func renderHelpTable() string {
 	if len(others) > 0 {
 		lines = append(lines, "", style.Strong.Render("Other"))
 		for _, name := range others {
-			lines = append(lines, row(slashCommands[name]))
+			lines = append(lines, row(ui.Commands[name]))
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -126,7 +127,7 @@ func renderToolList() string {
 		if !style.Enabled() {
 			return "  " + label + "\n    " + summary
 		}
-		return "  " + label + "\n" + style.Wrap(style.Muted.Render(summary), terminalWidth()-1, "    ", "    ")
+		return "  " + label + "\n" + style.Wrap(style.Muted.Render(summary), ui.TerminalWidth()-1, "    ", "    ")
 	}
 
 	groups := []struct {

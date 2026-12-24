@@ -10,6 +10,7 @@ import (
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
+	"github.com/azs06/goat/internal/ui"
 )
 
 func TestParseCLI(t *testing.T) {
@@ -65,7 +66,7 @@ func TestOneShotLeavesTheSavedSessionAlone(t *testing.T) {
 		reasoningEffort: provider.EffortLow,
 		conversation:    conversationState{conversation: existing},
 		providers:       map[string]provider.Provider{provider.Anthropic: fake.Provider(true)},
-		approver:        &bashApprover{},
+		approver:        &ui.Approver{},
 	}
 	if code := runOneShot(cfg, cliOptions{print: true, prompt: "say hi"}); code != 0 {
 		t.Fatalf("exit code %d", code)

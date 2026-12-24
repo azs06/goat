@@ -107,7 +107,7 @@ func TestModelCompletionsKeepAnEntrysPrefixWhereNeeded(t *testing.T) {
 		"lmstudio": {"api": "openai", "base_url": "http://localhost:1234/v1", "models": ["qwen3-coder", "phi-5"]}}`)
 	var got []string
 	for _, item := range commandArgumentCompletions(&config{})("model", "") {
-		got = append(got, item.text)
+		got = append(got, item.Text)
 	}
 	want := []string{"/model gpt-oss:20b", "/model ollama:qwen3-coder", "/model lmstudio:qwen3-coder", "/model phi-5"}
 	for _, text := range want {
@@ -116,8 +116,8 @@ func TestModelCompletionsKeepAnEntrysPrefixWhereNeeded(t *testing.T) {
 		}
 	}
 	for _, item := range commandArgumentCompletions(&config{})("model", "qwen") {
-		if !strings.HasSuffix(item.text, ":qwen3-coder") {
-			t.Errorf("typing the bare name should still find %q", item.text)
+		if !strings.HasSuffix(item.Text, ":qwen3-coder") {
+			t.Errorf("typing the bare name should still find %q", item.Text)
 		}
 	}
 }

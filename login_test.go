@@ -11,13 +11,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // settingsTest gives a test its own config directory, with no settings loaded, and
@@ -40,39 +40,6 @@ func loadSettings(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	return append(warnings, more...)
-}
-
-// keyFeed returns keys one at a time, then io.EOF.
-func keyFeed(keys ...string) func(context.Context) (string, error) {
-	return func(context.Context) (string, error) {
-		if len(keys) == 0 {
-			return "", io.EOF
-		}
-		key := keys[0]
-		keys = keys[1:]
-		return key, nil
-	}
-}
-
-func TestCollectSecret(t *testing.T) {
-	var counts []int
-	shown := func(count int) { counts = append(counts, count) }
-	secret, err := collectSecret(context.Background(), keyFeed("x", "\x15", "\x1b[200~", "s", "k", "-", "\x1b[D", "\x01", "1", "2", "\x7f", "\x1b[201~", "\r"), shown)
-	if err != nil || secret != "sk-1" {
-		t.Fatalf("got %q, %v", secret, err)
-	}
-	if want := []int{1, 0, 1, 2, 3, 4, 5, 4}; !slices.Equal(counts, want) {
-		t.Fatalf("counts %v, want %v", counts, want)
-	}
-
-	for _, key := range []string{"\x1b", "\x03", "\x04"} {
-		if _, err := collectSecret(context.Background(), keyFeed("a", key), shown); err != errSecretCancelled {
-			t.Fatalf("%q: got %v", key, err)
-		}
-	}
-	if _, err := collectSecret(context.Background(), keyFeed("a"), shown); err != io.EOF {
-		t.Fatalf("got %v", err)
-	}
 }
 
 func TestApplyLoginUsesTheKeyAtOnce(t *testing.T) {
@@ -139,7 +106,7 @@ func TestPresetsNeedOnlyAKey(t *testing.T) {
 		t.Fatalf("got %q, %q", loginStatus("gemini"), loginStatus("openrouter"))
 	}
 	completions := commandArgumentCompletions(&config{})("login", "open")
-	if len(completions) != 3 || completions[1].display != "openrouter" || !strings.Contains(completions[1].description, "OpenRouter") || completions[2].display != provider.OpenCodeGo {
+	if len(completions) != 3 || completions[1].Display != "openrouter" || !strings.Contains(completions[1].Description, "OpenRouter") || completions[2].Display != provider.OpenCodeGo {
 		t.Fatalf("got %+v", completions)
 	}
 }
@@ -162,29 +129,6 @@ func TestLoginWithoutATerminalSaysWhatToDo(t *testing.T) {
 	out, _, code := runGoat(t, t.TempDir(), "/login\n/auth openai\n/exit\n", []string{"OPENAI_API_KEY=test"})
 	if code != 0 || strings.Count(out, "needs an interactive terminal") != 2 || strings.Contains(out, "\x1b") {
 		t.Fatalf("exit %d:\n%s", code, out)
-	}
-}
-
-func TestSelectorSkipsDisabledOptions(t *testing.T) {
-	s := &selector{options: []selectOption{{label: "off", disabled: true}, {label: "a"}, {label: "b", disabled: true}, {label: "c"}}}
-	s.move(s.visible(), -1, 1)
-	if s.selected != 1 {
-		t.Fatalf("started on %d", s.selected)
-	}
-	s.handleKey("\x1b[B")
-	if s.selected != 3 {
-		t.Fatalf("Down landed on %d", s.selected)
-	}
-	s.handleKey("\x1b[B") // wraps past the disabled first option
-	if s.selected != 1 {
-		t.Fatalf("Down from the end landed on %d", s.selected)
-	}
-	s.handleKey("o") // only "off" matches, and it cannot be picked
-	if done, _ := s.handleKey("\r"); done {
-		t.Fatal("Enter picked a disabled option")
-	}
-	if !strings.Contains(s.render(80), "off") {
-		t.Fatal("a disabled option should still be listed")
 	}
 }
 
@@ -242,29 +186,6 @@ func TestModelWithoutAProviderPointsToLogin(t *testing.T) {
 	}
 }
 
-func TestCollectSecretRefusesAMultiLinePaste(t *testing.T) {
-	reader := newLineReader(strings.NewReader("\x1b[200~sk-ONE\rsk-TWO\r\x1b[201~next"))
-	if _, err := collectSecret(context.Background(), reader.readKey, func(int) {}); err != errSecretLines {
-		t.Fatalf("got %v", err)
-	}
-	// Nothing of the paste is left for the prompt.
-	if line, _ := reader.ReadLine(context.Background()); line != "next" {
-		t.Fatalf("left %q", line)
-	}
-
-	// Without bracketed paste, the lines behind the first arrive at once and are drained.
-	reader = newLineReader(strings.NewReader("sk-ONE\rsk-TWO\r"))
-	if secret, err := collectSecret(context.Background(), reader.readKey, func(int) {}); err != nil || secret != "sk-ONE" {
-		t.Fatalf("got %q, %v", secret, err)
-	}
-	if !drainInput(context.Background(), reader.readKey, 50*time.Millisecond) {
-		t.Fatal("expected the rest of the paste to be drained")
-	}
-	if drainInput(context.Background(), reader.readKey, 10*time.Millisecond) {
-		t.Fatal("nothing should be left")
-	}
-}
-
 func TestCheckAPIKey(t *testing.T) {
 	if checkAPIKey("sk-abc_123.XYZ") != nil {
 		t.Fatal("refused a key")
@@ -281,7 +202,7 @@ func TestLoginAsksBeforeReplacingAKeyCommandOrToken(t *testing.T) {
 		dir := settingsTest(t)
 		content := `{"anthropic": {"` + kind + `": "op read x"}}`
 		testutil.WriteFile(t, dir, "auth.json", content)
-		c := &config{input: newLineReader(strings.NewReader("n\n")), interactive: true}
+		c := &config{input: ui.NewLineReader(strings.NewReader("n\n")), interactive: true}
 		out := testutil.CaptureStdout(t, func() {
 			if err := commandLogin(context.Background(), c, []string{provider.Anthropic}); err != nil {
 				t.Fatal(err)
@@ -298,7 +219,7 @@ func TestLoginShowsWhereTheKeyGoesFirst(t *testing.T) {
 	settingsTest(t)
 	t.Setenv("OPENAI_BASE_URL", "http://10.0.0.5:8080/v1")
 	loadSettings(t)
-	c := &config{input: newLineReader(strings.NewReader("")), interactive: true}
+	c := &config{input: ui.NewLineReader(strings.NewReader("")), interactive: true}
 	out := testutil.CaptureStdout(t, func() { commandLogin(context.Background(), c, []string{provider.OpenAI}) })
 	if !strings.Contains(out, "unencrypted") || !strings.Contains(out, "http://10.0.0.5:8080") {
 		t.Fatalf("got %q", out)
@@ -378,7 +299,7 @@ func TestOnlySomeProvidersOfferSigningIn(t *testing.T) {
 		}
 	}
 	// A provider with only an API key goes straight to it, without asking.
-	c := &config{input: newLineReader(strings.NewReader("")), interactive: true}
+	c := &config{input: ui.NewLineReader(strings.NewReader("")), interactive: true}
 	out := testutil.CaptureStdout(t, func() {
 		if ok, err := pickLoginMethod(context.Background(), c, provider.DeepSeek); !ok || err != nil {
 			t.Fatalf("got %v, %v", ok, err)

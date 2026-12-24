@@ -13,12 +13,13 @@ import (
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // This file runs commands typed while main's turn works. Main's turn often waits on
 // subagents for minutes, so /agents (with its attach view, log, stop and dismiss),
 // Ctrl-G and the read-only commands of midTurnCommands do not wait for the turn to
-// end: the key capture queues them like any line and wakes main through lineQueued,
+// end: the key capture queues them like any line and wakes main through ui.LineQueued,
 // and main runs them at its next pause: while it follows a foreground agent or a group
 // of them, while the wait tool waits, and after each tool round. All of that is on
 // main's goroutine, which stays the only one writing to the terminal, asking about
@@ -33,7 +34,7 @@ import (
 // agents. Every other command waits for the turn to end.
 var midTurnCommands = map[string]bool{"agents": true, "help": true, "ps": true, "tools": true, "output": true, "status": true, "history": true, "diff": true, "plan": true}
 
-func init() { runsAtPause = isMidTurnCommand }
+func init() { ui.RunsAtPause = isMidTurnCommand }
 
 // isMidTurnCommand reports whether line is a slash command of midTurnCommands. A bare
 // word such as "help" stays text for the model.
@@ -42,7 +43,7 @@ func isMidTurnCommand(line string) bool {
 		return false
 	}
 	cmd, _, err := lookupCommand(line)
-	return err == nil && cmd != nil && midTurnCommands[cmd.name]
+	return err == nil && cmd != nil && midTurnCommands[cmd.Name]
 }
 
 // midTurnKey marks the context of a command run at main's pause.
@@ -68,7 +69,7 @@ func (h *agentHost) serveMidTurn(ctx context.Context) bool {
 	h.mu.Unlock()
 	ran := false
 	for ctx.Err() == nil {
-		line, ok := takeMidTurnCommand()
+		line, ok := ui.TakeMidTurnCommand()
 		if !ok {
 			break
 		}
@@ -83,9 +84,9 @@ func (h *agentHost) serveMidTurn(ctx context.Context) bool {
 // only returns to the turn.
 func (h *agentHost) runMidTurn(ctx context.Context, line string) {
 	defer midTurnRuns.Add(1)
-	resume := pauseSpinner()
+	resume := ui.PauseSpinner()
 	defer resume()
-	fmt.Println("\n" + renderUserMessage(line, terminalWidth()))
+	fmt.Println("\n" + ui.RenderUserMessage(line, ui.TerminalWidth()))
 	cmd, args, err := lookupCommand(line)
 	if err == nil && cmd == nil {
 		err = errors.New("not a command")
@@ -94,12 +95,12 @@ func (h *agentHost) runMidTurn(ctx context.Context, line string) {
 		err = cmd.callback(context.WithValue(ctx, midTurnKey{}, true), h.cfg, args)
 	}
 	if err != nil && ctx.Err() == nil {
-		fmt.Println(formatError(err.Error()))
+		fmt.Println(ui.FormatError(err.Error()))
 	}
 	// /plan changes what general agents follow; the footer shows the modes.
 	h.sync(h.cfg)
 	if h.cfg.interactive && style.Enabled() {
-		setTurnFooter(turnFooterParts(h.cfg, true))
+		ui.SetTurnFooter(turnFooterParts(h.cfg, true))
 	}
 }
 

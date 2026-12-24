@@ -12,6 +12,7 @@ import (
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // These tests cover what the user does in the mid-turn attach view to an agent whose
@@ -48,7 +49,7 @@ func TestMidTurnDismissKeepsTheFollowedAgentsReport(t *testing.T) {
 		// The view takes lines in order, so the dismiss has run before /back.
 		io.WriteString(keys, "/agents dismiss a1\r/back\r")
 		err = <-result
-		stopKeyCapture()
+		ui.StopKeyCapture()
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +91,7 @@ func TestMidTurnDismissFinishedKeepsAGroupMembersReport(t *testing.T) {
 		})
 		a2 := agentByID(t, h, "a2")
 		// Main pauses in the attach view to a1 while a2 finishes.
-		queueForTest("/agents a1")
+		ui.QueueForTest("/agents a1")
 		testutil.WaitFor(t, "the attach view", func() bool { return h.m.Attached() == "a1" })
 		close(holds["[[c2]]"])
 		testutil.WaitFor(t, "a2's report", func() bool { return a2.State() == subagent.Idle && a2.Report() == "report two" })
@@ -98,7 +99,7 @@ func TestMidTurnDismissFinishedKeepsAGroupMembersReport(t *testing.T) {
 		testutil.WaitFor(t, "the attach view to close", func() bool { return h.m.Attached() == "" })
 		close(holds["[[c1]]"])
 		err = <-result
-		stopKeyCapture()
+		ui.StopKeyCapture()
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +141,7 @@ func TestMidTurnMessageToAFinishedFollowedAgentKeepsMainsReport(t *testing.T) {
 		}
 		io.WriteString(keys, "/back\r")
 		err = <-result
-		stopKeyCapture()
+		ui.StopKeyCapture()
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +175,7 @@ func TestMidTurnStopOfAFinishedFollowedAgentKeepsItsReport(t *testing.T) {
 		testutil.WaitFor(t, "the stop", func() bool { return a.State() == subagent.Stopped })
 		io.WriteString(keys, "/back\r")
 		err = <-result
-		stopKeyCapture()
+		ui.StopKeyCapture()
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +212,7 @@ func TestGroupMemberWaitsForSlotsTheUsersTurnsHold(t *testing.T) {
 		testutil.WaitFor(t, "two requests", func() bool {
 			return len(fake.requests("[[c1]]")) == 1 && len(fake.requests("[[c2]]")) == 1
 		})
-		queueForTest("/agents a1")
+		ui.QueueForTest("/agents a1")
 		testutil.WaitFor(t, "the attach view", func() bool { return h.m.Attached() == "a1" })
 		a1, a2 := agentByID(t, h, "a1"), agentByID(t, h, "a2")
 		finishKid(t, a1, holds["[[c1]]"], "report one")
@@ -231,7 +232,7 @@ func TestGroupMemberWaitsForSlotsTheUsersTurnsHold(t *testing.T) {
 		}
 		io.WriteString(keys, "/agents stop a1\r")
 		err = <-result
-		stopKeyCapture()
+		ui.StopKeyCapture()
 	})
 	if err != nil {
 		t.Fatal(err)

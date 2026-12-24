@@ -1,12 +1,10 @@
-package main
+package ui
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
-	"slices"
 	"strings"
 	"unicode"
 
@@ -18,126 +16,6 @@ import (
 // as they are typed. Typing "/" opens a menu of matching commands under the input in
 // place of the footer: Up/Down move the selection, Tab completes it, Enter runs it and
 // Esc closes the menu. Piped input and plain output never use the editor.
-
-// completion is one entry of the menu: a command, or a value for a command's argument.
-// display is what the menu shows; text is what Tab and Enter put in the prompt.
-type completion struct {
-	display, description, text string
-	// argument is set for argument values, which Enter runs straight away.
-	argument bool
-	// path is set for file path matches, which Enter and Tab put in the prompt without
-	// sending it; cursor is where the cursor goes after.
-	path   bool
-	cursor int
-}
-
-// slashCommand is a command as the prompt's menu and /help show it.
-type slashCommand struct {
-	name        string
-	usage       string
-	description string
-	aliases     []string
-}
-
-// slashCommands are goat's commands by name. The command table fills it in, since
-// running a command needs all of goat (commands.go).
-var slashCommands = map[string]slashCommand{}
-
-// findSlashCommand returns the command a name or an alias stands for.
-func findSlashCommand(name string) (slashCommand, bool) {
-	if cmd, ok := slashCommands[name]; ok {
-		return cmd, true
-	}
-	for _, cmd := range slashCommands {
-		if slices.Contains(cmd.aliases, name) {
-			return cmd, true
-		}
-	}
-	return slashCommand{}, false
-}
-
-// argumentCompletions, when set, offers values for a command's first argument, such as
-// the effort levels after "/effort ". It returns nil for commands without suggestions.
-var argumentCompletions func(command, partial string) []completion
-
-// commandCompletions lists what text could be completed to: after a slash, commands
-// whose name starts with what follows it, then aliases whose command did not already
-// match; after a command and a space, values for its first argument. Other text gets
-// none.
-func commandCompletions(text string) []completion {
-	if !strings.HasPrefix(text, "/") {
-		return nil
-	}
-	if name, partial, found := strings.Cut(text[1:], " "); found {
-		cmd, ok := findSlashCommand(strings.ToLower(name))
-		if !ok || argumentCompletions == nil || strings.ContainsFunc(partial, unicode.IsSpace) {
-			return nil
-		}
-		return argumentCompletions(cmd.name, partial)
-	}
-	if strings.ContainsFunc(text, unicode.IsSpace) {
-		return nil
-	}
-	prefix := strings.ToLower(text[1:])
-
-	aliased := map[string]string{}
-	var matches []completion
-	for _, name := range slices.Sorted(maps.Keys(slashCommands)) {
-		cmd := slashCommands[name]
-		for _, alias := range cmd.aliases {
-			aliased[alias] = name
-		}
-		if strings.HasPrefix(name, prefix) {
-			matches = append(matches, completion{display: "/" + name, description: cmd.description, text: "/" + name})
-		}
-	}
-	if prefix == "" {
-		return matches
-	}
-
-	for _, alias := range slices.Sorted(maps.Keys(aliased)) {
-		target := aliased[alias]
-		if strings.HasPrefix(alias, prefix) && !strings.HasPrefix(target, prefix) {
-			matches = append(matches, completion{display: "/" + alias, description: "Same as /" + target, text: "/" + alias})
-		}
-	}
-	return matches
-}
-
-// maxCompletionRows is how many menu entries show at once; the list scrolls past it.
-const maxCompletionRows = 6
-
-// renderCompletionMenu draws the visible window of the menu, one line per entry, each
-// fitting in width-1 cells.
-func renderCompletionMenu(items []completion, selected, width int) []string {
-	start := 0
-	if selected >= maxCompletionRows {
-		start = selected - maxCompletionRows + 1
-	}
-	end := min(len(items), start+maxCompletionRows)
-
-	nameWidth := 0
-	for _, item := range items {
-		nameWidth = max(nameWidth, style.VisibleWidth(item.display))
-	}
-
-	available := width - 1
-	lines := make([]string, 0, end-start)
-	for i := start; i < end; i++ {
-		marker := "  "
-		if i == selected {
-			marker = style.Glyphs().Prompt + " "
-		}
-		head := style.TruncateToWidth(marker+style.PadRight(items[i].display, nameWidth+2), available)
-		description := style.TruncateToWidth(items[i].description, available-style.VisibleWidth(head))
-		if i == selected {
-			lines = append(lines, style.Selected.Render(head)+style.Muted.Render(description))
-		} else {
-			lines = append(lines, style.Muted.Render(head)+style.Subtle.Render(description))
-		}
-	}
-	return lines
-}
 
 // promptEditor is the state of the text being typed at the interactive prompt. The text
 // may span several lines: Ctrl-J, Alt-Enter or a backslash before Enter starts a new
@@ -153,7 +31,7 @@ type promptEditor struct {
 	// pasted text, so a pasted line break is text rather than Enter.
 	pasting bool
 	// pathItems is the menu Tab opened for a path with several matches.
-	pathItems []completion
+	pathItems []Completion
 	// showShortcuts replaces the footer with the key bindings; "?" on an empty prompt
 	// turns it on and the next key turns it off.
 	showShortcuts bool
@@ -168,16 +46,18 @@ type promptEditor struct {
 	// terminals that keep Ctrl-V for their own paste) takes the clipboard's image, and a
 	// pasted path to an image file, as dragging a file onto the terminal pastes, becomes
 	// one. The image's label goes in the text in its place.
-	images imageAttacher
+	images ImageAttacher
 	// pasteFrom is where the text being pasted started.
 	pasteFrom int
 	// notice replaces the footer until the next key, such as why no image was attached.
 	notice string
 }
 
-// imageAttacher attaches images at the prompt; see promptEditor.images.
-type imageAttacher interface {
+// ImageAttacher attaches images at the prompt; see promptEditor.images.
+type ImageAttacher interface {
+	// PasteClipboard attaches the clipboard's image and returns its label.
 	PasteClipboard() (label string, err error)
+	// AttachPasted attaches the image file that pasted text names, if it names one.
 	AttachPasted(text string) (label string, ok bool)
 }
 
@@ -189,7 +69,7 @@ func (e *promptEditor) insertImageLabel(label string) {
 	e.insert(label + " ")
 }
 
-func (e *promptEditor) completions() []completion {
+func (e *promptEditor) completions() []Completion {
 	if e.menuClosed {
 		return nil
 	}
@@ -199,12 +79,12 @@ func (e *promptEditor) completions() []completion {
 	if strings.ContainsRune(string(e.buf), '\n') {
 		return nil
 	}
-	return commandCompletions(string(e.buf))
+	return Completions(string(e.buf))
 }
 
 // apply puts a path match in the prompt.
-func (e *promptEditor) apply(item completion) {
-	e.buf = []rune(item.text)
+func (e *promptEditor) apply(item Completion) {
+	e.buf = []rune(item.Text)
 	e.pos = item.cursor
 	e.edited()
 }
@@ -216,9 +96,9 @@ func (e *promptEditor) completePath() {
 	if len(matches) == 0 {
 		return
 	}
-	replace := func(with string) completion {
+	replace := func(with string) Completion {
 		text := string(e.buf[:start]) + with + string(e.buf[e.pos:])
-		return completion{display: with, text: text, path: true, cursor: start + len([]rune(with))}
+		return Completion{Display: with, Text: text, path: true, cursor: start + len([]rune(with))}
 	}
 	if len(matches) == 1 {
 		e.apply(replace(matches[0]))
@@ -228,7 +108,7 @@ func (e *promptEditor) completePath() {
 		e.apply(replace(prefix))
 		return
 	}
-	items := make([]completion, len(matches))
+	items := make([]Completion, len(matches))
 	for i, match := range matches {
 		items[i] = replace(match)
 	}
@@ -331,10 +211,10 @@ func (e *promptEditor) moveLine(direction int) bool {
 const (
 	pasteStart = "\x1b[200~"
 	pasteEnd   = "\x1b[201~"
-	// bracketedPasteOn asks the terminal to mark pasted text, so its line breaks do not
-	// submit it; bracketedPasteOff turns that off again.
-	bracketedPasteOn  = "\x1b[?2004h"
-	bracketedPasteOff = "\x1b[?2004l"
+	// BracketedPasteOn asks the terminal to mark pasted text, so its line breaks do not
+	// submit it; BracketedPasteOff turns that off again.
+	BracketedPasteOn  = "\x1b[?2004h"
+	BracketedPasteOff = "\x1b[?2004l"
 )
 
 // handleKey applies one key. done is true once the text is submitted; err is io.EOF
@@ -393,11 +273,11 @@ func (e *promptEditor) handleKey(key string) (done bool, err error) {
 			return false, nil
 		}
 		if items := e.completions(); len(items) > 0 {
-			_, exact := findSlashCommand(strings.ToLower(string(e.buf[1:])))
+			_, exact := FindCommand(strings.ToLower(string(e.buf[1:])))
 			// "/effort " with nothing after the space runs /effort itself, which asks.
-			bareArgument := items[0].argument && strings.HasSuffix(string(e.buf), " ")
+			bareArgument := items[0].Argument && strings.HasSuffix(string(e.buf), " ")
 			if !exact && !bareArgument {
-				e.setText(items[e.selected].text)
+				e.setText(items[e.selected].Text)
 			}
 		}
 		e.setText(strings.TrimRight(string(e.buf), " "))
@@ -411,10 +291,10 @@ func (e *promptEditor) handleKey(key string) (done bool, err error) {
 			e.completePath()
 		case items[0].path:
 			e.apply(items[e.selected])
-		case items[0].argument:
-			e.setText(items[e.selected].text)
+		case items[0].Argument:
+			e.setText(items[e.selected].Text)
 		default:
-			e.setText(items[e.selected].text + " ")
+			e.setText(items[e.selected].Text + " ")
 		}
 	case "\x10", "\x1b[A", "\x1bOA": // Ctrl-P, Up
 		if items := e.completions(); len(items) > 0 {
@@ -464,7 +344,7 @@ func (e *promptEditor) handleKey(key string) (done bool, err error) {
 	case "\x17", "\x1b\x7f": // Ctrl-W, Alt-Backspace: delete the word before the cursor
 		e.deleteRange(e.wordStart(), e.pos)
 	case "\x07": // Ctrl-G: the agents picker; the text typed so far waits for the prompt
-		return true, errOpenAgents
+		return true, ErrOpenAgents
 	case "\x16", "\x1bv": // Ctrl-V, Alt-V: attach the clipboard's image
 		if e.images != nil {
 			if label, err := e.images.PasteClipboard(); err != nil {
@@ -561,7 +441,7 @@ func (e *promptEditor) render(footer string, width int) string {
 	if items := e.completions(); len(items) > 0 {
 		below = renderCompletionMenu(items, e.selected, width)
 	} else if e.showShortcuts {
-		below = renderShortcuts(width)
+		below = RenderShortcuts(width)
 	} else if strings.HasPrefix(strings.TrimSpace(string(e.buf)), "!") {
 		below = []string{renderShellHint(width)}
 	}
@@ -584,24 +464,24 @@ func (e *promptEditor) clear() string {
 }
 
 var (
-	// errUIEvent ends editPrompt so main can deal with something that came up while the
+	// ErrEvent ends EditPrompt so main can deal with something that came up while the
 	// prompt waited, such as a subagent asking to run a command or finishing. The text
 	// typed so far is kept in input.partial for the prompt that follows.
-	errUIEvent = errors.New("the prompt gave way to a subagent event")
-	// errOpenAgents is Ctrl-G at the prompt: open the agents picker.
-	errOpenAgents = errors.New("open the agents picker")
+	ErrEvent = errors.New("the prompt gave way to a subagent event")
+	// ErrOpenAgents is Ctrl-G at the prompt: open the agents picker.
+	ErrOpenAgents = errors.New("open the agents picker")
 )
 
-// promptEvents lets what happens elsewhere reach the idle prompt.
-type promptEvents struct {
-	// changed and pending receive a value when something may have changed. They hold at
+// PromptEvents lets what happens elsewhere reach the idle prompt.
+type PromptEvents struct {
+	// Changed and pending receive a value when something may have changed. They hold at
 	// most one value and can be stale, so they only make the prompt look again.
-	changed, pending <-chan struct{}
-	// interrupt reports whether the prompt should give way now; empty is whether
+	Changed, Pending <-chan struct{}
+	// Interrupt reports whether the prompt should give way now; empty is whether
 	// nothing is typed.
-	interrupt func(empty bool) bool
-	// footer draws the footer again, for counts that changed.
-	footer func() string
+	Interrupt func(empty bool) bool
+	// Footer draws the footer again, for counts that changed.
+	Footer func() string
 }
 
 // errPromptYield is the cause to cancel the prompt's context with when it should give
@@ -609,12 +489,12 @@ type promptEvents struct {
 var errPromptYield = errors.New("the prompt gave way")
 
 // keepsTypedText reports whether the prompt ended by err keeps what was typed for the
-// next prompt: it gave way (errUIEvent, errOpenAgents), or its context was ended with
+// next prompt: it gave way (ErrEvent, ErrOpenAgents), or its context was ended with
 // errPromptYield. Any other end of the context is the user's Ctrl-C, which clears the
 // line whatever cause signal.NotifyContext gives it.
 func keepsTypedText(ctx context.Context, err error) bool {
 	switch {
-	case errors.Is(err, errUIEvent), errors.Is(err, errOpenAgents):
+	case errors.Is(err, ErrEvent), errors.Is(err, ErrOpenAgents):
 		return true
 	case ctx.Err() != nil:
 		return errors.Is(context.Cause(ctx), errPromptYield)
@@ -626,13 +506,13 @@ func keepsTypedText(ctx context.Context, err error) bool {
 // a terminal.
 var enterCbreak = terminal.EnterCbreak
 
-// editPrompt draws the prompt frame and edits one line in cbreak mode. ok is false when
+// EditPrompt draws the prompt frame and edits one line in cbreak mode. ok is false when
 // the terminal cannot be put in cbreak mode, and nothing has been drawn. On return the
-// frame has been cleared. When the prompt gives way (errUIEvent, errOpenAgents) or ctx
+// frame has been cleared. When the prompt gives way (ErrEvent, ErrOpenAgents) or ctx
 // ends with errPromptYield, what was typed is kept in input.partial for the next
 // prompt; Ctrl-C, or any other end of ctx, clears the line, as it always did. events
 // may be nil.
-func editPrompt(ctx context.Context, input *lineReader, history []string, footer string, width int, attacher imageAttacher, events *promptEvents) (text string, ok bool, err error) {
+func EditPrompt(ctx context.Context, input *LineReader, history []string, footer string, width int, attacher ImageAttacher, events *PromptEvents) (text string, ok bool, err error) {
 	restore, err := enterCbreak()
 	if err != nil {
 		return "", false, nil
@@ -641,27 +521,27 @@ func editPrompt(ctx context.Context, input *lineReader, history []string, footer
 
 	// A line whose ReadLine was cancelled is where the user left off.
 	editor := &promptEditor{history: history, historyIndex: len(history), images: attacher}
-	editor.setText(input.partial)
-	input.partial = ""
+	editor.setText(input.Partial)
+	input.Partial = ""
 
 	var changed, pending <-chan struct{}
 	interrupt := func() bool { return false }
 	if events != nil {
-		changed, pending = events.changed, events.pending
-		if events.interrupt != nil {
-			interrupt = func() bool { return events.interrupt(len(editor.buf) == 0) }
+		changed, pending = events.Changed, events.Pending
+		if events.Interrupt != nil {
+			interrupt = func() bool { return events.Interrupt(len(editor.buf) == 0) }
 		}
-		if events.footer != nil {
-			footer = events.footer()
+		if events.Footer != nil {
+			footer = events.Footer()
 		}
 	}
 	if interrupt() {
-		input.partial = string(editor.buf)
-		return "", true, errUIEvent
+		input.Partial = string(editor.buf)
+		return "", true, ErrEvent
 	}
 
-	fmt.Print(bracketedPasteOn + renderRule(width-1) + "\n" + editor.render(footer, width))
-	defer fmt.Print(bracketedPasteOff)
+	fmt.Print(BracketedPasteOn + renderRule(width-1) + "\n" + editor.render(footer, width))
+	defer fmt.Print(BracketedPasteOff)
 	for {
 		key, woke, err := input.readKeyOr(ctx, changed, pending)
 		switch {
@@ -669,10 +549,10 @@ func editPrompt(ctx context.Context, input *lineReader, history []string, footer
 		case woke && !editor.pasting && interrupt():
 			// Never in the middle of a paste: the rest of it would arrive as keys
 			// typed into the next prompt, and its first newline would send the line.
-			err = errUIEvent
+			err = ErrEvent
 		case woke:
-			if events.footer != nil {
-				footer = events.footer()
+			if events.Footer != nil {
+				footer = events.Footer()
 			}
 			fmt.Print(editor.render(footer, width))
 			continue
@@ -684,7 +564,7 @@ func editPrompt(ctx context.Context, input *lineReader, history []string, footer
 				continue
 			}
 			if !done && interrupt() {
-				err = errUIEvent
+				err = ErrEvent
 			} else if !done {
 				fmt.Print(editor.render(footer, width))
 				continue
@@ -693,7 +573,7 @@ func editPrompt(ctx context.Context, input *lineReader, history []string, footer
 		fmt.Print(editor.clear())
 		if err != nil {
 			if keepsTypedText(ctx, err) {
-				input.partial = string(editor.buf)
+				input.Partial = string(editor.buf)
 			}
 			return "", true, err
 		}

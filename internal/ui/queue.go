@@ -1,7 +1,6 @@
-package main
+package ui
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,11 +13,11 @@ import (
 // spinner instead of being thrown away. Enter queues the line: plain text is sent to the
 // model with the next tool results, so it can steer a turn that is still working, and
 // whatever is left when the turn ends is sent as the next prompt. During main's turn,
-// /agents, Ctrl-G and the read-only commands of midTurnCommands run at the turn's next
-// pause (midturn.go); other slash commands and ! shell commands wait for the turn to
-// end. Up on an empty line takes the last queued message back to edit it. After Ctrl-C
+// /agents, Ctrl-G and the commands RunsAtPause picks run at the turn's next pause; other
+// slash commands and ! shell commands wait for the turn to end. Up on an empty line takes the last queued message back to edit it. After Ctrl-C
 // or a failed turn nothing is sent; the queue goes back into the prompt instead.
 
+// queueState is the queue and what is drawn with it under the spinner.
 type queueState struct {
 	mu     sync.Mutex
 	items  []string
@@ -34,8 +33,8 @@ type queueState struct {
 	// openAgents is set by Ctrl-G during a turn: /agents runs at main's next pause, or
 	// once the turn is over, before anything else queued.
 	openAgents bool
-	// midTurn is set while main's own turn runs and takes the commands of
-	// midTurnCommands at its pauses (takeMidTurnCommand); it is off in the attach view.
+	// midTurn is set while main's own turn runs and takes commands at its pauses
+	// (TakeMidTurnCommand); it is off in the attach view.
 	midTurn bool
 	// status, when set, goes first in the footer, such as in the attach view opened
 	// during main's turn.
@@ -44,26 +43,27 @@ type queueState struct {
 
 var turnQueue queueState
 
-// What the queue is told by the rest of goat (midturn.go, agents_ui.go).
+// What the queue has to ask the app, which sets these when it starts.
 var (
-	// runsAtPause reports whether a line typed during main's turn is a command that
+	// RunsAtPause reports whether a line typed during main's turn is a command that
 	// runs at the turn's next pause.
-	runsAtPause = func(line string) bool { return false }
-	// liveFooterParts adds what changes while a turn runs, the subagents' badge, to the
+	RunsAtPause = func(line string) bool { return false }
+	// LiveFooterParts adds what changes while a turn runs, the subagents' badge, to the
 	// footer's parts.
-	liveFooterParts = func(parts []string) []string { return parts }
+	LiveFooterParts = func(parts []string) []string { return parts }
 )
 
-// lineQueued receives a value when a line is queued, the line being typed is emptied,
+// LineQueued receives a value when a line is queued, the line being typed is emptied,
 // or Ctrl-G is pressed: for the attach view, which handles each line as it comes and
 // asks about approvals only while nothing is typed, and for main's pauses during its
 // turn, which run the commands typed for them. It holds at most one. Only the key
 // capture sends on it; what it wakes runs on main.
-var lineQueued = make(chan struct{}, 1)
+var LineQueued = make(chan struct{}, 1)
 
+// nudgeLineQueued wakes whoever waits on LineQueued.
 func nudgeLineQueued() {
 	select {
-	case lineQueued <- struct{}{}:
+	case LineQueued <- struct{}{}:
 	default:
 	}
 }
@@ -73,16 +73,16 @@ func (q *queueState) editorText() string {
 	return string(q.editor.buf)
 }
 
-// queueEditorEmpty reports whether no line is being typed under the spinner.
-func queueEditorEmpty() bool {
+// QueueEditorEmpty reports whether no line is being typed under the spinner.
+func QueueEditorEmpty() bool {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	return len(turnQueue.editor.buf) == 0
 }
 
-// enqueue adds text to the end of the queue, to run as if the user had typed it
+// Enqueue adds text to the end of the queue, to run as if the user had typed it
 // during a turn.
-func enqueue(text string) {
+func Enqueue(text string) {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	turnQueue.items = append(turnQueue.items, text)
@@ -130,9 +130,9 @@ func isQueuedCommand(item string) bool {
 	return strings.HasPrefix(item, "/") || strings.HasPrefix(item, "!")
 }
 
-// takeQueuedText removes the plain text messages at the front of the queue and joins
+// TakeQueuedText removes the plain text messages at the front of the queue and joins
 // them, stopping at the first command. It returns "" when there are none.
-func takeQueuedText() string {
+func TakeQueuedText() string {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	n := 0
@@ -144,14 +144,14 @@ func takeQueuedText() string {
 	return text
 }
 
-// nextQueuedInput is what runs next once a turn is over: a command on its own, or the
+// NextQueuedInput is what runs next once a turn is over: a command on its own, or the
 // plain text messages up to the next command, joined.
-func nextQueuedInput() (string, bool) {
+func NextQueuedInput() (string, bool) {
 	turnQueue.mu.Lock()
 	if turnQueue.openAgents {
 		turnQueue.openAgents = false
 		turnQueue.mu.Unlock()
-		return agentsCommandLine, true
+		return AgentsCommand, true
 	}
 	if len(turnQueue.items) > 0 && isQueuedCommand(turnQueue.items[0]) {
 		command := turnQueue.items[0]
@@ -160,22 +160,23 @@ func nextQueuedInput() (string, bool) {
 		return command, true
 	}
 	turnQueue.mu.Unlock()
-	text := takeQueuedText()
+	text := TakeQueuedText()
 	return text, text != ""
 }
 
-// agentsCommandLine is what Ctrl-G runs.
-const agentsCommandLine = "/agents"
+// AgentsCommand is what Ctrl-G runs.
+const AgentsCommand = "/agents"
 
-// beginMidTurn marks main's turn as running, so the commands of midTurnCommands typed
-// meanwhile run at its pauses; the returned func ends that.
-func beginMidTurn() func() {
-	previous := setMidTurn(true)
-	return func() { setMidTurn(previous) }
+// BeginMidTurn marks main's turn as running, so the commands RunsAtPause picks run at
+// its pauses when typed meanwhile; the returned func ends that.
+func BeginMidTurn() func() {
+	previous := SetMidTurn(true)
+	return func() { SetMidTurn(previous) }
 }
 
-// setMidTurn sets turnQueue.midTurn and returns what it was.
-func setMidTurn(on bool) bool {
+// SetMidTurn sets whether queued commands may run at main's pauses and returns what it
+// was.
+func SetMidTurn(on bool) bool {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	previous := turnQueue.midTurn
@@ -183,11 +184,10 @@ func setMidTurn(on bool) bool {
 	return previous
 }
 
-// takeMidTurnCommand removes and returns the first command queued to run at main's
-// next pause: the /agents of a Ctrl-G, or else the first queued line that is a command
-// of midTurnCommands. Everything else stays queued in order. It returns false outside
-// main's turn.
-func takeMidTurnCommand() (string, bool) {
+// TakeMidTurnCommand removes and returns the first command queued to run at main's
+// next pause: the /agents of a Ctrl-G, or else the first queued line RunsAtPause picks.
+// Everything else stays queued in order. It returns false outside main's turn.
+func TakeMidTurnCommand() (string, bool) {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	if !turnQueue.midTurn {
@@ -195,10 +195,10 @@ func takeMidTurnCommand() (string, bool) {
 	}
 	if turnQueue.openAgents {
 		turnQueue.openAgents = false
-		return agentsCommandLine, true
+		return AgentsCommand, true
 	}
 	for i, item := range turnQueue.items {
-		if runsAtPause(item) {
+		if RunsAtPause(item) {
 			turnQueue.items = append(turnQueue.items[:i:i], turnQueue.items[i+1:]...)
 			return item, true
 		}
@@ -214,10 +214,10 @@ func (q *queueState) midTurnWaiting() []string {
 	}
 	var waiting []string
 	if q.openAgents {
-		waiting = append(waiting, agentsCommandLine)
+		waiting = append(waiting, AgentsCommand)
 	}
 	for _, item := range q.items {
-		if runsAtPause(item) {
+		if RunsAtPause(item) {
 			waiting = append(waiting, item)
 		}
 	}
@@ -243,21 +243,21 @@ func turnStatusPart() string {
 	return text + " waiting for a pause"
 }
 
-// setTurnStatus sets the part shown first in the footer during a turn; "" clears it.
-func setTurnStatus(status string) {
+// SetTurnStatus sets the part shown first in the footer during a turn; "" clears it.
+func SetTurnStatus(status string) {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	turnQueue.status = status
 }
 
-// takeQueuedLine removes and returns the first queued line, whatever it is, or the
+// TakeQueuedLine removes and returns the first queued line, whatever it is, or the
 // /agents of a Ctrl-G. The attach view handles lines one at a time.
-func takeQueuedLine() (string, bool) {
+func TakeQueuedLine() (string, bool) {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	if turnQueue.openAgents {
 		turnQueue.openAgents = false
-		return agentsCommandLine, true
+		return AgentsCommand, true
 	}
 	if len(turnQueue.items) == 0 {
 		return "", false
@@ -267,28 +267,28 @@ func takeQueuedLine() (string, bool) {
 	return line, true
 }
 
-// heldInput is what was queued or being typed for main when the attach view opened.
-type heldInput struct {
+// HeldInput is what was queued or being typed for main when the attach view opened.
+type HeldInput struct {
 	lines []string
 	draft string
 }
 
-// holdQueuedInput takes the queued lines and the line being typed out of the queue,
-// for restoreQueuedInput to put back, so the attach view sends none of what was meant
+// HoldQueuedInput takes the queued lines and the line being typed out of the queue,
+// for RestoreQueuedInput to put back, so the attach view sends none of what was meant
 // for main to its agent.
-func holdQueuedInput() heldInput {
+func HoldQueuedInput() HeldInput {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
-	held := heldInput{lines: turnQueue.items, draft: turnQueue.editorText()}
+	held := HeldInput{lines: turnQueue.items, draft: turnQueue.editorText()}
 	turnQueue.items = nil
 	turnQueue.editor.setText("")
 	return held
 }
 
-// restoreQueuedInput puts held back: the draft in front of the text being typed, and
+// RestoreQueuedInput puts held back: the draft in front of the text being typed, and
 // the lines at the front of the queue, or, when toEditor is set, in front of the draft
 // in the input, so they are not sent before the user sees them again.
-func restoreQueuedInput(held heldInput, toEditor bool) {
+func RestoreQueuedInput(held HeldInput, toEditor bool) {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	var parts []string
@@ -310,9 +310,9 @@ func restoreQueuedInput(held heldInput, toEditor bool) {
 	}
 }
 
-// returnQueuedLinesToEditor puts the lines still queued back in front of the text
+// ReturnQueuedLinesToEditor puts the lines still queued back in front of the text
 // being typed, so leaving the attach view sends none of them anywhere.
-func returnQueuedLinesToEditor() {
+func ReturnQueuedLinesToEditor() {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	turnQueue.openAgents = false
@@ -325,11 +325,11 @@ func returnQueuedLinesToEditor() {
 	turnQueue.editor.menuClosed = true
 }
 
-// returnQueueToPrompt empties the queue into the next prompt's text, after Ctrl-C or an
+// ReturnQueueToPrompt empties the queue into the next prompt's text, after Ctrl-C or an
 // error, so nothing is sent that the user has not seen again.
-func returnQueueToPrompt(input *lineReader) {
+func ReturnQueueToPrompt(input *LineReader) {
 	turnQueue.mu.Lock()
-	parts := append(turnQueue.items, strings.TrimSpace(input.partial))
+	parts := append(turnQueue.items, strings.TrimSpace(input.Partial))
 	turnQueue.items = nil
 	turnQueue.openAgents = false
 	turnQueue.mu.Unlock()
@@ -341,7 +341,7 @@ func returnQueueToPrompt(input *lineReader) {
 	}
 	// One line each, so a queued ! command does not run the messages after it as its
 	// arguments.
-	input.partial = strings.Join(kept, "\n")
+	input.Partial = strings.Join(kept, "\n")
 }
 
 // queuedInputLines is the part of the live block under the spinner: the queued
@@ -358,11 +358,11 @@ func queuedInputLines(width int) (lines []string, cursor int) {
 	midTurn := turnQueue.midTurn
 	var items []string
 	if turnQueue.openAgents && !midTurn {
-		items = append(items, agentsCommandLine)
+		items = append(items, AgentsCommand)
 	}
 	for _, item := range turnQueue.items {
 		// During main's turn the commands for its next pause show in the footer.
-		if !midTurn || !runsAtPause(item) {
+		if !midTurn || !RunsAtPause(item) {
 			items = append(items, item)
 		}
 	}
@@ -403,15 +403,15 @@ func queuedInputLines(width int) (lines []string, cursor int) {
 	return lines, prefixWidth + editor.pos - start + 1
 }
 
-// setQueueHint sets the hint on the empty input line under the spinner.
-func setQueueHint(hint string) {
+// SetQueueHint sets the hint on the empty input line under the spinner.
+func SetQueueHint(hint string) {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	turnQueue.emptyHint = hint
 }
 
-// setTurnFooter sets the status shown under the input while the turn runs.
-func setTurnFooter(parts []string) {
+// SetTurnFooter sets the status shown under the input while the turn runs.
+func SetTurnFooter(parts []string) {
 	turnQueue.mu.Lock()
 	defer turnQueue.mu.Unlock()
 	turnQueue.footer = parts
@@ -432,7 +432,7 @@ func turnFrameLines(width, maxRows int) (lines []string, cursorRow, cursor int) 
 	footer := turnQueue.footer
 	turnQueue.mu.Unlock()
 	if footer != nil {
-		footer = liveFooterParts(footer)
+		footer = LiveFooterParts(footer)
 		if status := turnStatusPart(); status != "" {
 			footer = append([]string{status}, footer...)
 		}
@@ -447,7 +447,7 @@ func turnFrameLines(width, maxRows int) (lines []string, cursorRow, cursor int) 
 	}
 	queued, input := lines[:len(lines)-1], lines[len(lines)-1]
 	rule := renderRule(width - 1)
-	framed := append(append([]string{}, queued...), rule, input, rule, renderFooter(footer, width))
+	framed := append(append([]string{}, queued...), rule, input, rule, RenderFooter(footer, width))
 	return framed, len(queued) + 1, cursor
 }
 
@@ -473,102 +473,4 @@ func capQueuedLines(lines []string, rows, width int) []string {
 // cursor positions still match.
 func flattenBreaks(text string) string {
 	return strings.ReplaceAll(text, "\n", "↵")
-}
-
-// keyCapture reads keys into the queue while a turn runs.
-type keyCapture struct {
-	input  *lineReader
-	parent context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-}
-
-// activeKeyCapture is the capture of the turn that is running, if any.
-var activeKeyCapture *keyCapture
-
-// capturingKeys reports whether a turn's keys are being captured.
-func capturingKeys() bool { return currentKeyCapture() != nil }
-
-func currentKeyCapture() *keyCapture {
-	uiMu.Lock()
-	defer uiMu.Unlock()
-	return activeKeyCapture
-}
-
-func setActiveKeyCapture(c *keyCapture) {
-	uiMu.Lock()
-	defer uiMu.Unlock()
-	activeKeyCapture = c
-}
-
-// startKeyCapture starts reading keys into the queue until stopKeyCapture. The line
-// left unsent at the previous prompt, if any, is where typing continues.
-func startKeyCapture(ctx context.Context, input *lineReader) {
-	turnQueue.mu.Lock()
-	turnQueue.editor.setText(turnQueue.editorText() + input.partial)
-	turnQueue.editor.menuClosed = true
-	turnQueue.mu.Unlock()
-	input.partial = ""
-
-	c := &keyCapture{input: input, parent: ctx}
-	setActiveKeyCapture(c)
-	c.run()
-}
-
-func (c *keyCapture) run() {
-	ctx, cancel := context.WithCancel(c.parent)
-	c.cancel, c.done = cancel, make(chan struct{})
-	turnQueue.mu.Lock()
-	turnQueue.capturing = true
-	turnQueue.mu.Unlock()
-	go func() {
-		defer close(c.done)
-		for {
-			key, err := c.input.readKey(ctx)
-			if err != nil {
-				return
-			}
-			queueKey(key)
-			redrawSpinner()
-		}
-	}()
-}
-
-// pause stops reading, so a question asked mid-turn gets the keys, and waits until the
-// reader is done. A key read in flight is kept for whoever reads next.
-func (c *keyCapture) pause() {
-	if c == nil || c.cancel == nil {
-		return
-	}
-	turnQueue.mu.Lock()
-	turnQueue.capturing = false
-	turnQueue.mu.Unlock()
-	c.cancel()
-	<-c.done
-	c.cancel = nil
-}
-
-func (c *keyCapture) resume() {
-	if c == nil || c.cancel != nil {
-		return
-	}
-	c.run()
-}
-
-// stopKeyCapture ends the turn's capture. The line typed but not queued goes back to
-// the prompt.
-func stopKeyCapture() {
-	uiMu.Lock()
-	c := activeKeyCapture
-	activeKeyCapture = nil
-	uiMu.Unlock()
-	if c == nil {
-		return
-	}
-	c.pause()
-	turnQueue.mu.Lock()
-	c.input.partial = turnQueue.editorText()
-	turnQueue.editor.setText("")
-	turnQueue.footer = nil
-	turnQueue.mu.Unlock()
 }

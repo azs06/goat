@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -16,13 +15,14 @@ import (
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // uiTestHost is a host whose agents run run instead of real turns, with cfg's agents
 // set to it and the footer reading it.
 func uiTestHost(t *testing.T, run subagent.Runner) (*config, *agentHost) {
 	t.Helper()
-	cfg := &config{approver: &bashApprover{}}
+	cfg := &config{approver: &ui.Approver{}}
 	h := &agentHost{cfg: cfg, pending: map[string]childSettings{}}
 	h.m = subagent.NewManager(subagent.Config{}, run)
 	cfg.agents = h
@@ -98,11 +98,11 @@ func TestAgentsFooterPartCountsWithoutGit(t *testing.T) {
 }
 
 func TestTurnFrameShowsTheLiveAgentsBadge(t *testing.T) {
-	resetQueueForTest(t)
+	ui.ResetQueueForTest(t)
 	testutil.WithColor(t, true)
 	_, h := uiTestHost(t, blockingRunner(false))
-	setTurnFooter([]string{"anthropic:claude-opus-5-5", "effort high"})
-	frame := func() string { return turnFrameForTest(120, 20) }
+	ui.SetTurnFooter([]string{"anthropic:claude-opus-5-5", "effort high"})
+	frame := func() string { return ui.TurnFrameForTest(120, 20) }
 	if strings.Contains(frame(), "/agents") {
 		t.Fatalf("no badge without agents:\n%s", frame())
 	}
@@ -139,11 +139,11 @@ func TestAgentPickerRows(t *testing.T) {
 	}
 	for i, w := range want {
 		o := options[i]
-		if o.label != w.label || o.group != w.group || style.StripANSI(o.hint) != w.hint {
-			t.Errorf("row %d: got %q / %q / %q, want %q / %q / %q", i, o.label, o.hint, o.group, w.label, w.hint, w.group)
+		if o.Label != w.label || o.Group != w.group || style.StripANSI(o.Hint) != w.hint {
+			t.Errorf("row %d: got %q / %q / %q, want %q / %q / %q", i, o.Label, o.Hint, o.Group, w.label, w.hint, w.group)
 		}
 	}
-	if !options[0].current {
+	if !options[0].Current {
 		t.Error("main should be the current row")
 	}
 }
@@ -166,7 +166,7 @@ func TestAgentsTableIsPlainText(t *testing.T) {
 	if renderAgentsTable(nil, now) != "No subagents yet; the model starts them with spawn_agent." {
 		t.Error("an empty table should say so")
 	}
-	if label := renderApprovalLabel("a2", "fix\x1b[2J it"); label != "o a2 - fix\\x1b[2J it wants to run:" {
+	if label := ui.RenderApprovalLabel("a2", "fix\x1b[2J it"); label != "o a2 - fix\\x1b[2J it wants to run:" {
 		t.Fatalf("plain approval label: %q", label)
 	}
 }
@@ -385,7 +385,7 @@ func TestPlainAttachAsksForMessagesAndShowsTheReply(t *testing.T) {
 	cfg, h := uiTestHost(t, runner.run)
 	a := spawnTest(t, h, "helper", "first")
 	testutil.WaitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
-	cfg.input = newLineReader(strings.NewReader("ping\n/clear\n\n"))
+	cfg.input = ui.NewLineReader(strings.NewReader("ping\n/clear\n\n"))
 	out := captureTerminal(t, func() {
 		if err := commandAgents(context.Background(), cfg, []string{"a1"}); err != nil {
 			t.Fatal(err)
@@ -409,7 +409,7 @@ func TestPlainAttachCtrlCInterruptsTheTurn(t *testing.T) {
 	cfg, h := uiTestHost(t, runner.run)
 	a := spawnTest(t, h, "helper", "first")
 	testutil.WaitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
-	cfg.input = newLineReader(strings.NewReader("slow go\n"))
+	cfg.input = ui.NewLineReader(strings.NewReader("slow go\n"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -451,169 +451,13 @@ func TestReplayShowsTheLatestEventsUnderACount(t *testing.T) {
 	}
 }
 
-func TestCtrlGOpensTheAgentsPicker(t *testing.T) {
-	e := &promptEditor{}
-	if done, err := typeKeys(t, e, "h", "i", "\x07"); !done || !errors.Is(err, errOpenAgents) || string(e.buf) != "hi" {
-		t.Fatalf("got done=%v err=%v buf=%q", done, err, string(e.buf))
-	}
-
-	// During a turn it leaves a marker: /agents runs first once the turn is over.
-	resetQueueForTest(t)
-	typeForTest("later\r")
-	queueKey("\x07")
-	typeForTest("typing")
-	if len(lineQueued) == 0 {
-		t.Error("Ctrl-G should wake the attach view")
-	}
-	turnQueue.capturing = true
-	lines, _ := queuedInputLines(80)
-	if !strings.Contains(style.StripANSI(strings.Join(lines, "\n")), "queued  /agents") {
-		t.Errorf("the marker should show: %q", lines)
-	}
-	if text, ok := nextQueuedInput(); !ok || text != "/agents" {
-		t.Fatalf("got %q %v", text, ok)
-	}
-	if text, _ := nextQueuedInput(); text != "later" || turnQueue.editorText() != "typing" {
-		t.Fatalf("got %q, editor %q", text, turnQueue.editorText())
-	}
-	// After an interrupted turn the marker is dropped, not put in the prompt.
-	queueKey("\x07")
-	input := newLineReader(strings.NewReader(""))
-	returnQueueToPrompt(input)
-	if input.partial != "" || turnQueue.openAgents {
-		t.Fatalf("got %q", input.partial)
-	}
-}
-
-func TestQueuedLinesGoBackToTheEditorOnDetach(t *testing.T) {
-	resetQueueForTest(t)
-	typeForTest("one\rtwo\rthr")
-	if line, ok := takeQueuedLine(); !ok || line != "one" {
-		t.Fatalf("got %q", line)
-	}
-	returnQueuedLinesToEditor()
-	if turnQueue.editorText() != "two\nthr" || len(turnQueue.items) != 0 {
-		t.Fatalf("got %q %q", turnQueue.editorText(), turnQueue.items)
-	}
-}
-
-// keyPipe is typed input for the prompt editor.
-func keyPipe(t *testing.T) (*lineReader, *io.PipeWriter) {
-	t.Helper()
-	r, w := io.Pipe()
-	t.Cleanup(func() { w.Close() })
-	return newLineReader(r), w
-}
-
-// editInBackground runs editPrompt on its own goroutine, with stdout captured.
-func editInBackground(t *testing.T, ctx context.Context, input *lineReader, events *promptEvents) <-chan editResult {
-	t.Helper()
-	result := make(chan editResult, 1)
-	go func() {
-		var r editResult
-		testutil.CaptureStdout(t, func() {
-			r.text, _, r.err = editPrompt(ctx, input, nil, "", 80, nil, events)
-		})
-		result <- r
-	}()
-	return result
-}
-
-type editResult struct {
-	text string
-	err  error
-}
-
-func TestEditPromptGivesWayToAgentEventsAndKeepsTheText(t *testing.T) {
-	testutil.WithColor(t, true)
-	editWithoutTerminalForTest(t)
-	input, keys := keyPipe(t)
-	changed := make(chan struct{}, 1)
-	var checks atomic.Int32
-	var fire, footers atomic.Int32
-	events := &promptEvents{
-		changed: changed,
-		interrupt: func(empty bool) bool {
-			checks.Add(1)
-			return fire.Load() == 1
-		},
-		footer: func() string { footers.Add(1); return "FOOTER" },
-	}
-	result := editInBackground(t, context.Background(), input, events)
-	io.WriteString(keys, "ab")
-	testutil.WaitFor(t, "two keys", func() bool { return checks.Load() == 3 })
-	// A nudge that changes nothing only redraws the footer.
-	changed <- struct{}{}
-	testutil.WaitFor(t, "the footer redrawn", func() bool { return footers.Load() == 2 })
-	fire.Store(1)
-	changed <- struct{}{}
-	if r := <-result; !errors.Is(r.err, errUIEvent) || input.partial != "ab" || r.text != "" {
-		t.Fatalf("got %v, partial %q", r.err, input.partial)
-	}
-
-	// The prompt comes back with the text, and goes on from there.
-	fire.Store(0)
-	result = editInBackground(t, context.Background(), input, events)
-	io.WriteString(keys, "c\r")
-	if r := <-result; r.err != nil || r.text != "abc" || input.partial != "" {
-		t.Fatalf("got %v %q, partial %q", r.err, r.text, input.partial)
-	}
-
-	// A context ended to make the prompt give way keeps the text too.
-	ctx, cancel := context.WithCancelCause(context.Background())
-	checks.Store(0)
-	result = editInBackground(t, ctx, input, events)
-	io.WriteString(keys, "xy")
-	testutil.WaitFor(t, "two keys", func() bool { return checks.Load() == 3 })
-	cancel(fmt.Errorf("an agent event: %w", errPromptYield))
-	if r := <-result; !errors.Is(r.err, context.Canceled) || input.partial != "xy" {
-		t.Fatalf("got %v, partial %q", r.err, input.partial)
-	}
-}
-
-func TestCtrlCAtTheIdlePromptClearsTheLine(t *testing.T) {
-	testutil.WithColor(t, true)
-	editWithoutTerminalForTest(t)
-	input, keys := keyPipe(t)
-	var checks atomic.Int32
-	events := &promptEvents{interrupt: func(bool) bool { checks.Add(1); return false }}
-	// The prompt's context ends the way readPrompt's does on Ctrl-C: a plain cancel.
-	ctx, cancel := context.WithCancel(context.Background())
-	result := editInBackground(t, ctx, input, events)
-	io.WriteString(keys, "typed")
-	testutil.WaitFor(t, "the keys", func() bool { return checks.Load() == 6 })
-	cancel()
-	if r := <-result; !errors.Is(r.err, context.Canceled) || input.partial != "" {
-		t.Fatalf("Ctrl-C should clear the line as before: %v, partial %q", r.err, input.partial)
-	}
-
-	// A toolchain whose signal.NotifyContext cancels with a cause naming the signal is
-	// still the user's Ctrl-C: the line is cleared.
-	ctx, cancelCause := context.WithCancelCause(context.Background())
-	checks.Store(0)
-	result = editInBackground(t, ctx, input, events)
-	io.WriteString(keys, "typed")
-	testutil.WaitFor(t, "the keys", func() bool { return checks.Load() == 6 })
-	cancelCause(errors.New("interrupt signal received"))
-	if r := <-result; !errors.Is(r.err, context.Canceled) || input.partial != "" {
-		t.Fatalf("Ctrl-C with a cause should clear the line: %v, partial %q", r.err, input.partial)
-	}
-
-	// Ctrl-G gives way to the picker and keeps the text for the prompt after it.
-	result = editInBackground(t, context.Background(), input, events)
-	io.WriteString(keys, "hi\x07")
-	if r := <-result; !errors.Is(r.err, errOpenAgents) || input.partial != "hi" {
-		t.Fatalf("got %v, partial %q", r.err, input.partial)
-	}
-}
-
 func TestEditPromptWaitsForAnEmptyLineBeforeAnApproval(t *testing.T) {
 	testutil.WithColor(t, true)
-	editWithoutTerminalForTest(t)
+	ui.EditWithoutTerminalForTest(t)
 	_, h := uiTestHost(t, blockingRunner(false))
 	typed, keys := io.Pipe()
 	defer keys.Close()
-	input := newLineReader(typed)
+	input := ui.NewLineReader(typed)
 	// A request waits in the broker for the whole test.
 	reqCtx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -623,19 +467,20 @@ func TestEditPromptWaitsForAnEmptyLineBeforeAnApproval(t *testing.T) {
 	// With nothing typed the prompt gives way at once.
 	var err error
 	testutil.CaptureStdout(t, func() {
-		_, _, err = editPrompt(context.Background(), input, nil, "", 80, nil, h.promptEvents(func() string { return "F" }))
+		_, _, err = ui.EditPrompt(context.Background(), input, nil, "", 80, nil, h.promptEvents(func() string { return "F" }))
 	})
-	if !errors.Is(err, errUIEvent) {
+	if !errors.Is(err, ui.ErrEvent) {
 		t.Fatalf("got %v", err)
 	}
 	// With text typed it waits until the line is empty again.
-	input.partial = "keep"
+	input.Partial = "keep"
 	result := make(chan error, 1)
 	go func() {
+		var err error
 		testutil.CaptureStdout(t, func() {
-			_, _, err := editPrompt(context.Background(), input, nil, "", 80, nil, h.promptEvents(func() string { return "F" }))
-			result <- err
+			_, _, err = ui.EditPrompt(context.Background(), input, nil, "", 80, nil, h.promptEvents(func() string { return "F" }))
 		})
+		result <- err
 	}()
 	io.WriteString(keys, "!")
 	time.Sleep(50 * time.Millisecond)
@@ -645,7 +490,7 @@ func TestEditPromptWaitsForAnEmptyLineBeforeAnApproval(t *testing.T) {
 	default:
 	}
 	io.WriteString(keys, "\x15") // Ctrl-U empties the line
-	if err := <-result; !errors.Is(err, errUIEvent) || input.partial != "" {
-		t.Fatalf("got %v, partial %q", err, input.partial)
+	if err := <-result; !errors.Is(err, ui.ErrEvent) || input.Partial != "" {
+		t.Fatalf("got %v, partial %q", err, input.Partial)
 	}
 }

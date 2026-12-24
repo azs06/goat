@@ -1,4 +1,4 @@
-package main
+package ui
 
 import (
 	"fmt"
@@ -25,9 +25,9 @@ func renderRule(width int) string {
 	return style.Subtle.Render(strings.Repeat(style.Glyphs().HLine, width))
 }
 
-// renderBanner is the welcome box shown at startup. In plain mode it is the two lines
+// RenderBanner is the welcome box shown at startup. In plain mode it is the two lines
 // goat always printed.
-func renderBanner(model, effort, cwd, git string, width int) string {
+func RenderBanner(model, effort, cwd, git string, width int) string {
 	if !style.Enabled() {
 		return fmt.Sprintf("Welcome to G.O.A.T 🐐 agent\nModel: %s (effort %s). Type /help for commands.", model, effort)
 	}
@@ -69,18 +69,18 @@ func modelEffortText(model, effort string) string {
 	return model + " " + style.Glyphs().Dot + " effort " + effort
 }
 
-// renderModelLine restates the banner's model row after the model or effort changes,
+// RenderModelLine restates the banner's model row after the model or effort changes,
 // since the banner itself stays in the scrollback as it was printed. It is for color
 // mode, where there is a banner box to echo.
-func renderModelLine(model, effort string, width int) string {
+func RenderModelLine(model, effort string, width int) string {
 	return style.Muted.Render(style.TruncateToWidth("  model  "+modelEffortText(model, effort), width-1))
 }
 
-// renderFooter joins the status parts under the prompt with dots, into one dim line
+// RenderFooter joins the status parts under the prompt with dots, into one dim line
 // that fits in width-1 cells; the last column is left free so the cursor never wraps.
 // Parts are in order of importance: when they do not fit, the last ones are left out
 // rather than cut.
-func renderFooter(parts []string, width int) string {
+func RenderFooter(parts []string, width int) string {
 	join := func(parts []string) string { return "  " + strings.Join(parts, " "+style.Glyphs().Dot+" ") }
 	for len(parts) > 1 && style.VisibleWidth(join(parts)) > width-1 {
 		parts = parts[:len(parts)-1]
@@ -107,8 +107,8 @@ var promptShortcuts = []shortcut{
 	{"/output", "full tool output"},
 }
 
-// renderShortcuts lays the shortcuts out in as many columns as fit in width.
-func renderShortcuts(width int) []string {
+// RenderShortcuts lays the shortcuts out in as many columns as fit in width.
+func RenderShortcuts(width int) []string {
 	keyWidth, cell := 0, 0
 	for _, s := range promptShortcuts {
 		keyWidth = max(keyWidth, style.VisibleWidth(s.keys))
@@ -138,11 +138,11 @@ func promptPrefix() string {
 	return style.Prompt.Render(style.Glyphs().Prompt) + " "
 }
 
-// renderPromptFrame draws the rule, the empty prompt line, a second rule and the
+// RenderPromptFrame draws the rule, the empty prompt line, a second rule and the
 // footer, then moves the cursor back up to the end of the prompt prefix. The footer
 // is printed first and the cursor moved afterwards so it works at the bottom of the
 // screen, where printing scrolls.
-func renderPromptFrame(footer string, width int) string {
+func RenderPromptFrame(footer string, width int) string {
 	col := style.VisibleWidth(promptPrefix()) + 1
 	return renderRule(width-1) + "\n" + promptPrefix() + "\n" + renderRule(width-1) + "\n" + footer +
 		fmt.Sprintf("\x1b[2A\x1b[%dG", col)
@@ -175,18 +175,18 @@ func echoedWidth(text string) int {
 	return cells
 }
 
-// renderPromptCleanup moves the cursor from just below the echoed input back up to the
+// RenderPromptCleanup moves the cursor from just below the echoed input back up to the
 // rule above the prompt line and clears everything from there down: the rule, the
 // input, and the rule and footer under it.
-func renderPromptCleanup(text string, width int) string {
+func RenderPromptCleanup(text string, width int) string {
 	rows := inputRows(style.VisibleWidth(promptPrefix()), text, width)
 	return fmt.Sprintf("\x1b[%dA\r\x1b[J", rows+1)
 }
 
-// renderUserMessage is the submitted prompt as it stays in the transcript. Control
+// RenderUserMessage is the submitted prompt as it stays in the transcript. Control
 // characters (an arrow key typed at the prompt sends ESC sequences) are made visible
 // so re-showing the line cannot move the cursor.
-func renderUserMessage(text string, width int) string {
+func RenderUserMessage(text string, width int) string {
 	text = textfmt.EscapeControls(text)
 	if !style.Enabled() {
 		return style.Glyphs().Prompt + " " + text
@@ -208,9 +208,9 @@ func renderUserMessage(text string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-// renderWorked is the summary under a finished turn; details, such as its cost, follow
+// RenderWorked is the summary under a finished turn; details, such as its cost, follow
 // the time.
-func renderWorked(elapsed time.Duration, details ...string) string {
+func RenderWorked(elapsed time.Duration, details ...string) string {
 	line := "✻ Worked for " + textfmt.Elapsed(elapsed.Truncate(time.Second))
 	for _, detail := range details {
 		if detail != "" {
@@ -220,73 +220,8 @@ func renderWorked(elapsed time.Duration, details ...string) string {
 	return style.Subtle.Render(line)
 }
 
-// renderApprovalCard is the framed run_bash approval question, ending with the input
-// prompt. Only used in color mode; plain mode keeps its original text. Command lines
-// are hard-wrapped, never cut, to fit width so every row keeps the bar and the whole
-// command is visible before it is approved.
-func renderApprovalCard(command, workdir string, width int) string {
-	g := style.Glyphs()
-	bar := style.Warning.Render(g.VLine) + " "
-	room := width - 3 // the bar, its space, and the last column left free
-	if room < 10 {
-		room = 10
-	}
-	var b strings.Builder
-	title := style.Warning.Render(g.TopLeft+g.HLine+" ") + style.ApprovalTitle.Render("Run command?")
-	where := "in " + textfmt.EscapeControls(workdir)
-	if style.VisibleWidth(title)+2+style.VisibleWidth(where) <= room+2 {
-		b.WriteString("\n" + title + "  " + style.Muted.Render(where) + "\n")
-	} else {
-		b.WriteString("\n" + title + "\n")
-		for _, row := range hardWrap(where, room) {
-			b.WriteString(bar + style.Muted.Render(row) + "\n")
-		}
-	}
-	for _, line := range strings.Split(strings.ReplaceAll(textfmt.EscapeControls(command), "\t", "    "), "\n") {
-		for _, row := range hardWrap(line, room) {
-			b.WriteString(bar + row + "\n")
-		}
-	}
-	b.WriteString(renderApprovalPrompt())
-	return b.String()
-}
-
-// renderApprovalLabel is the line above the approval card of a subagent's command,
-// naming the agent that asks: "◌ a2 · fix flaky test wants to run:".
-func renderApprovalLabel(id, label string) string {
-	mark := "◌"
-	if !style.Enabled() {
-		mark = "o"
-	}
-	return style.Warning.Render(mark) + " " + style.Strong.Render(id) + " " + style.Glyphs().Dot + " " + textfmt.EscapeControls(textfmt.OneLine(label)) + " wants to run:"
-}
-
-// renderApprovalPrompt is the last row of the approval card, where the answer is typed.
-func renderApprovalPrompt() string {
-	g := style.Glyphs()
-	return style.Warning.Render(g.BottomLeft+g.HLine+" ") +
-		style.Accent.Render("[y]") + style.Muted.Render("es "+g.Dot+" ") +
-		style.Accent.Render("[n]") + style.Muted.Render("o "+g.Dot+" ") +
-		style.Accent.Render("[a]") + style.Muted.Render("lways "+g.Dot+" or type feedback ") +
-		style.Accent.Render(g.Prompt) + " "
-}
-
-// hardWrap splits plain text into rows of at most width runes.
-func hardWrap(text string, width int) []string {
-	runes := []rune(text)
-	if width < 1 || len(runes) <= width {
-		return []string{text}
-	}
-	var rows []string
-	for len(runes) > width {
-		rows = append(rows, string(runes[:width]))
-		runes = runes[width:]
-	}
-	return append(rows, string(runes))
-}
-
-// renderKeyValues aligns rows of key and value; keys are dim.
-func renderKeyValues(rows [][2]string) string {
+// RenderKeyValues aligns rows of key and value; keys are dim.
+func RenderKeyValues(rows [][2]string) string {
 	width := 0
 	for _, row := range rows {
 		if w := style.VisibleWidth(row[0]); w > width {
@@ -301,7 +236,12 @@ func renderKeyValues(rows [][2]string) string {
 			continue
 		}
 		// Long values wrap under themselves rather than under the keys.
-		lines[i] = style.Wrap(row[1], terminalWidth()-1, key, strings.Repeat(" ", width+1))
+		lines[i] = style.Wrap(row[1], TerminalWidth()-1, key, strings.Repeat(" ", width+1))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// renderShellHint replaces the footer while a "!" line is typed.
+func renderShellHint(width int) string {
+	return style.Muted.Render(style.TruncateToWidth("  ! runs this in the workspace shell "+style.Glyphs().Dot+" its output goes to goat with your next message", width-1))
 }

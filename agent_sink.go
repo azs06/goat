@@ -7,6 +7,7 @@ import (
 	"github.com/azs06/goat/internal/markdown"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // agentSink is where a turn shows its work. The main conversation shows it on the
@@ -29,7 +30,7 @@ type agentSink interface {
 }
 
 // terminalSink shows a turn the way the main conversation always has: the reply
-// through the markdown renderer above the spinner, tool calls on activityOut.
+// through the markdown renderer above the spinner, tool calls on ui.ActivityOut.
 type terminalSink struct {
 	// md renders the response being streamed; each response gets a fresh one.
 	md *markdown.Stream
@@ -39,16 +40,16 @@ type terminalSink struct {
 
 func (t *terminalSink) Text(s string) {
 	if t.md == nil {
-		t.md = markdown.NewStream(terminalWidth())
+		t.md = markdown.NewStream(ui.TerminalWidth())
 	}
 	t.printed = true
-	printModelText(t.md, s)
+	ui.PrintModelText(t.md, s)
 }
 
 // EndText prints the partial last line the renderer holds. Plain streamed text may
 // not end its line, so it gets one.
 func (t *terminalSink) EndText() {
-	stopSpinner()
+	ui.StopSpinner()
 	if style.Enabled() {
 		if t.md != nil {
 			fmt.Print(t.md.Flush())
@@ -60,27 +61,27 @@ func (t *terminalSink) EndText() {
 }
 
 func (t *terminalSink) ToolStart(c provider.ToolCall) {
-	logToolCallStart(c)
+	ui.LogToolCallStart(c)
 }
 
 func (t *terminalSink) ToolResult(c provider.ToolCall, out string, err error, elapsed time.Duration) {
-	logToolCallResult(c, out, err, elapsed)
+	ui.LogToolCallResult(c, out, err, elapsed)
 }
 
 func (t *terminalSink) User(text string) {
-	fmt.Println("\n" + renderUserMessage(text, terminalWidth()))
+	fmt.Println("\n" + ui.RenderUserMessage(text, ui.TerminalWidth()))
 }
 
 func (t *terminalSink) Notice(text string) {
-	fmt.Fprintln(activityOut, formatNotice(text))
+	fmt.Fprintln(ui.ActivityOut, ui.FormatNotice(text))
 }
 
 func (t *terminalSink) Status(label string) {
 	if label == "" {
-		stopSpinner()
+		ui.StopSpinner()
 		return
 	}
-	startSpinner(label)
+	ui.StartSpinner(label)
 }
 
 // isTerminalSink reports whether sink shows the turn on the terminal.
@@ -92,7 +93,7 @@ func isTerminalSink(sink agentSink) bool {
 // sinkWarnf warns about a turn: on stderr for the terminal, as a notice otherwise.
 func sinkWarnf(sink agentSink, format string, args ...any) {
 	if isTerminalSink(sink) {
-		warnf(format, args...)
+		ui.Warnf(format, args...)
 		return
 	}
 	// Errors may quote a base URL whose path holds a token.

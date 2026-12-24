@@ -13,8 +13,8 @@ import (
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
-	"github.com/azs06/goat/internal/terminal"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // /login saves a provider's API key to auth.json and starts using it at once. For the
@@ -57,7 +57,7 @@ func commandLogin(ctx context.Context, c *config, args []string) error {
 		picked, err := pickLoginProvider(ctx, c)
 		if err != nil || picked == "" {
 			if err == nil {
-				fmt.Println(formatNotice("Nothing changed."))
+				fmt.Println(ui.FormatNotice("Nothing changed."))
 			}
 			return err
 		}
@@ -66,12 +66,12 @@ func commandLogin(ctx context.Context, c *config, args []string) error {
 	label := provider.Label(name)
 	// Where the key will go, before it is typed: a keyless start printed no notices.
 	if notice := settings.EndpointNotice(name); notice != "" {
-		fmt.Println(formatWarning(notice))
+		fmt.Println(ui.FormatWarning(notice))
 	}
 
 	if ok, err := pickLoginMethod(ctx, c, name); err != nil || !ok {
 		if err == nil {
-			fmt.Println(formatNotice("Nothing changed."))
+			fmt.Println(ui.FormatNotice("Nothing changed."))
 		}
 		return err
 	}
@@ -86,14 +86,14 @@ func commandLogin(ctx context.Context, c *config, args []string) error {
 			return err
 		}
 		if !strings.EqualFold(answer, "y") && !strings.EqualFold(answer, "yes") {
-			fmt.Println(formatNotice("Nothing changed."))
+			fmt.Println(ui.FormatNotice("Nothing changed."))
 			return nil
 		}
 	}
 
-	key, err := readSecret(ctx, c.input, label+" API key (hidden; Enter saves, Esc cancels): ")
-	if errors.Is(err, errSecretCancelled) || err == nil && key == "" {
-		fmt.Println(formatNotice("Nothing saved."))
+	key, err := ui.ReadSecret(ctx, c.input, label+" API key (hidden; Enter saves, Esc cancels): ")
+	if errors.Is(err, ui.ErrSecretCancelled) || err == nil && key == "" {
+		fmt.Println(ui.FormatNotice("Nothing saved."))
 		return nil
 	}
 	if err != nil {
@@ -106,9 +106,9 @@ func commandLogin(ctx context.Context, c *config, args []string) error {
 	if err := settings.WriteAuthKey(path, name, key); err != nil {
 		return err
 	}
-	fmt.Println(formatSuccess(fmt.Sprintf("Saved the %s key to %s, which only you can read.", label, textfmt.DisplayPath(path))))
+	fmt.Println(ui.FormatSuccess(fmt.Sprintf("Saved the %s key to %s, which only you can read.", label, textfmt.DisplayPath(path))))
 	if variable := applyLogin(c, name, key); variable != "" {
-		fmt.Println(formatWarning(fmt.Sprintf("%s is set in your shell, and the shell wins over auth.json; unset it to use the saved key.", variable)))
+		fmt.Println(ui.FormatWarning(fmt.Sprintf("%s is set in your shell, and the shell wins over auth.json; unset it to use the saved key.", variable)))
 		return nil
 	}
 	return checkLogin(ctx, c, name, key)
@@ -151,16 +151,16 @@ func loginStatus(name string) string {
 // cancels.
 func pickLoginProvider(ctx context.Context, c *config) (string, error) {
 	names := provider.Names
-	options := make([]selectOption, 0, len(names))
+	options := make([]ui.Option, 0, len(names))
 	for _, name := range names {
 		hint := loginStatus(name)
 		if label := provider.Label(name); label != name {
 			hint = name + " · " + hint
 		}
-		options = append(options, selectOption{label: provider.Label(name), hint: hint, group: loginGroup(name), current: name == c.model.Provider})
+		options = append(options, ui.Option{Label: provider.Label(name), Hint: hint, Group: loginGroup(name), Current: name == c.model.Provider})
 	}
-	chosen, err := selectOptionInteractive(ctx, c.keys(), "Log in to a provider", options)
-	if !errors.Is(err, errSelectorUnavailable) {
+	chosen, err := ui.Select(ctx, c.keys(), "Log in to a provider", options)
+	if !errors.Is(err, ui.ErrSelectorUnavailable) {
 		if err != nil || chosen < 0 {
 			return "", err
 		}
@@ -196,12 +196,12 @@ func pickLoginMethod(ctx context.Context, c *config, name string) (bool, error) 
 		return true, nil
 	}
 	label := provider.Label(name)
-	options := []selectOption{
-		{label: "API key", hint: "paste a key from " + label + "'s console"},
-		{label: "Sign in with your " + account, hint: "not available yet", disabled: true},
+	options := []ui.Option{
+		{Label: "API key", Hint: "paste a key from " + label + "'s console"},
+		{Label: "Sign in with your " + account, Hint: "not available yet", Disabled: true},
 	}
-	chosen, err := selectOptionInteractive(ctx, c.keys(), "Sign in to "+label+" with", options)
-	if errors.Is(err, errSelectorUnavailable) {
+	chosen, err := ui.Select(ctx, c.keys(), "Sign in to "+label+" with", options)
+	if errors.Is(err, ui.ErrSelectorUnavailable) {
 		fmt.Println(style.Muted.Render("Signing in with an API key; signing in with your " + account + " is not available yet."))
 		return true, nil
 	}
@@ -214,114 +214,6 @@ func checkAPIKey(key string) error {
 		return errors.New("that is not an API key: it has spaces in it; nothing was saved")
 	}
 	return nil
-}
-
-var (
-	errSecretCancelled = errors.New("cancelled")
-	// errSecretLines is a paste of more than one line. The lines after the first would
-	// otherwise be left for the prompt, and sent to the model.
-	errSecretLines = errors.New("the pasted text has more than one line; paste just the key. Nothing was saved")
-)
-
-// secretDrainWait is how long readSecret waits for the rest of a paste after Enter.
-var secretDrainWait = 50 * time.Millisecond
-
-// readSecret reads a line without showing it, such as an API key. It needs a terminal
-// whose echo goat can turn off; elsewhere it refuses rather than show the key.
-func readSecret(ctx context.Context, keys *lineReader, prompt string) (string, error) {
-	resume := suspendInputGuard()
-	defer resume()
-	restore, err := terminal.EnterCbreak()
-	if err != nil {
-		return "", fmt.Errorf("goat cannot hide what you type in this terminal, so it will not ask for the key; add it to %s instead", textfmt.DisplayPath(settings.AuthPath()))
-	}
-	defer restore()
-
-	// The prompt gets its own line and only the short count below it is redrawn, so a
-	// prompt wider than the terminal never wraps into the redraw. Plain output gets no
-	// redraws at all.
-	fmt.Println(prompt)
-	show := func(count int) {
-		if style.Enabled() {
-			fmt.Print("\r\x1b[K" + style.Muted.Render(fmt.Sprintf("  [%d characters]", count)))
-		}
-	}
-	show(0)
-	secret, err := collectSecret(ctx, keys.readKey, show)
-	if err == nil && drainInput(ctx, keys.readKey, secretDrainWait) {
-		// More lines came right behind the first: a paste without bracketed paste.
-		err = errSecretLines
-	}
-	fmt.Println()
-	if err != nil {
-		return "", err
-	}
-	return secret, nil
-}
-
-// drainInput discards keys that arrive within wait of each other, as the rest of a
-// paste does, and reports whether there were any.
-func drainInput(ctx context.Context, readKey func(context.Context) (string, error), wait time.Duration) bool {
-	drained := false
-	for {
-		waitCtx, cancel := context.WithTimeout(ctx, wait)
-		_, err := readKey(waitCtx)
-		cancel()
-		if err != nil {
-			return drained
-		}
-		drained = true
-	}
-}
-
-// collectSecret gathers keys up to Enter. Backspace and Ctrl-U edit; Esc and Ctrl-C
-// cancel; escape sequences, such as arrows, and other control keys are ignored. A
-// bracketed paste with a line break in it is read to its end and refused. shown is told
-// how many characters there are after each change, never what they are.
-func collectSecret(ctx context.Context, readKey func(context.Context) (string, error), shown func(count int)) (string, error) {
-	var secret []rune
-	pasting, lines := false, false
-	for {
-		key, err := readKey(ctx)
-		if err != nil {
-			return "", err
-		}
-		switch {
-		case key == pasteStart:
-			pasting = true
-			continue
-		case key == pasteEnd:
-			pasting = false
-			if lines {
-				return "", errSecretLines
-			}
-			continue
-		case pasting && (key == "\r" || key == "\n"):
-			lines = true
-			continue
-		case lines:
-			continue
-		case key == "\r" || key == "\n":
-			return strings.TrimSpace(string(secret)), nil
-		case key == "\x1b" || key == "\x03" || key == "\x04":
-			return "", errSecretCancelled
-		case key == "\x7f" || key == "\x08":
-			if len(secret) > 0 {
-				secret = secret[:len(secret)-1]
-			}
-		case key == "\x15":
-			secret = nil
-		case strings.HasPrefix(key, "\x1b"):
-			continue
-		default:
-			runes := []rune(key)
-			if len(runes) != 1 || unicode.IsControl(runes[0]) {
-				continue
-			}
-			secret = append(secret, runes[0])
-		}
-		shown(len(secret))
-	}
 }
 
 // applyLogin starts using a key /login saved. It returns the shell variable that wins
@@ -353,14 +245,14 @@ func sharesCredential(a, b string) bool {
 func checkLogin(ctx context.Context, c *config, name, key string) error {
 	p, err := c.provider(name)
 	if err != nil {
-		fmt.Println(formatWarning(err.Error()))
+		fmt.Println(ui.FormatWarning(err.Error()))
 		return nil
 	}
-	startSpinner("Checking the key")
+	ui.StartSpinner("Checking the key")
 	listCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	models, err := p.ListModels(listCtx)
 	cancel()
-	stopSpinner()
+	ui.StopSpinner()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -368,9 +260,9 @@ func checkLogin(ctx context.Context, c *config, name, key string) error {
 		// Some errors repeat the key; it is cut out before the message is shortened, which
 		// could leave a piece of it.
 		message := textfmt.ShortError(errors.New(strings.ReplaceAll(err.Error(), key, "[key]")))
-		fmt.Println(formatWarning(fmt.Sprintf("%s did not accept the key when goat listed its models: %s. Run /login again to replace it.", provider.Label(name), message)))
+		fmt.Println(ui.FormatWarning(fmt.Sprintf("%s did not accept the key when goat listed its models: %s. Run /login again to replace it.", provider.Label(name), message)))
 	} else {
-		fmt.Println(formatNotice(fmt.Sprintf("The key works: %s lists %d models.", provider.Label(name), len(models))))
+		fmt.Println(ui.FormatNotice(fmt.Sprintf("The key works: %s lists %d models.", provider.Label(name), len(models))))
 	}
 	if !c.model.IsZero() {
 		return nil
@@ -381,13 +273,13 @@ func checkLogin(ctx context.Context, c *config, name, key string) error {
 	}
 	if len(models) > 0 {
 		picked, err := pickModelInteractive(ctx, c, provider.ModelChoices(c.model, map[string][]string{name: models}), false)
-		if !errors.Is(err, errSelectorUnavailable) {
+		if !errors.Is(err, ui.ErrSelectorUnavailable) {
 			if err != nil || picked.IsZero() {
 				return err
 			}
 			return switchModel(ctx, c, picked.String())
 		}
 	}
-	fmt.Println(formatNotice("Pick a model with /model."))
+	fmt.Println(ui.FormatNotice("Pick a model with /model."))
 	return nil
 }

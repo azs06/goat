@@ -1,4 +1,4 @@
-package main
+package ui
 
 import (
 	"os"
@@ -7,42 +7,6 @@ import (
 
 	"github.com/azs06/goat/internal/testutil"
 )
-
-func TestPromptHistoryBrowsing(t *testing.T) {
-	e := &promptEditor{history: []string{"first", "second\nline"}, historyIndex: 2}
-	e.setText("draft")
-	typeKeys(t, e, "\x1b[A")
-	if string(e.buf) != "second\nline" {
-		t.Fatalf("Up gave %q", string(e.buf))
-	}
-	// Inside a multi-line entry Up moves a line first, then goes further back.
-	typeKeys(t, e, "\x1b[A", "\x1b[A")
-	if string(e.buf) != "first" {
-		t.Fatalf("got %q", string(e.buf))
-	}
-	typeKeys(t, e, "\x1b[A")
-	if string(e.buf) != "first" {
-		t.Fatal("expected Up at the oldest entry to stay")
-	}
-	typeKeys(t, e, "\x1b[B", "\x1b[B", "\x1b[B")
-	if string(e.buf) != "draft" {
-		t.Fatalf("expected Down to return to the draft, got %q", string(e.buf))
-	}
-}
-
-func TestPromptHistoryFile(t *testing.T) {
-	workDir := t.TempDir()
-	testutil.Chdir(t, workDir)
-
-	history := loadPromptHistory()
-	history = rememberPrompt(history, "one")
-	history = rememberPrompt(history, "one")
-	history = rememberPrompt(history, "two\nlines")
-	history = rememberPrompt(history, "   ")
-	if got := strings.Join(loadPromptHistory(), "|"); got != "one|two\nlines" || len(history) != 2 {
-		t.Fatalf("reloaded %q", got)
-	}
-}
 
 func TestPathCompletion(t *testing.T) {
 	workDir := t.TempDir()
@@ -69,7 +33,7 @@ func TestPathCompletion(t *testing.T) {
 	}
 	typeKeys(t, e, "\t")
 	items := e.completions()
-	if len(items) != 2 || items[0].display != "main.go" || items[1].display != "main_test.go" {
+	if len(items) != 2 || items[0].Display != "main.go" || items[1].Display != "main_test.go" {
 		t.Fatalf("expected a menu of both files, got %+v", items)
 	}
 	if done, _ := typeKeys(t, e, "\x1b[B", "\r"); done || string(e.buf) != "main_test.go" {
@@ -87,5 +51,31 @@ func TestPathCompletion(t *testing.T) {
 	}
 	if matches, _ := pathCompletions([]rune("../"), 3); matches != nil {
 		t.Fatalf("expected nothing outside the workspace, got %v", matches)
+	}
+}
+
+func TestPromptEditorCompletesArguments(t *testing.T) {
+	testutil.Set(t, &ArgumentCompletions, func(command, partial string) []Completion {
+		var levels []Completion
+		for _, level := range []string{"low", "medium", "high"} {
+			if command == "effort" && strings.HasPrefix(level, partial) {
+				levels = append(levels, Completion{Display: level, Text: "/effort " + level, Argument: true})
+			}
+		}
+		return levels
+	})
+	// Enter on a highlighted value runs the command with it; with nothing typed after
+	// the space it runs the bare command, which opens the picker.
+	e := &promptEditor{}
+	if done, _ := typeKeys(t, e, "/", "e", "f", "f", "o", "r", "t", " ", "h", "\x1b[B", "\r"); !done || string(e.buf) != "/effort high" {
+		t.Fatalf("got %q", string(e.buf))
+	}
+	e = &promptEditor{}
+	if done, _ := typeKeys(t, e, "/", "e", "f", "f", "o", "r", "t", " ", "\r"); !done || string(e.buf) != "/effort" {
+		t.Fatalf("got %q", string(e.buf))
+	}
+	e = &promptEditor{}
+	if _, _ = typeKeys(t, e, "/", "e", "f", "f", "o", "r", "t", " ", "l", "\t"); string(e.buf) != "/effort low" {
+		t.Fatalf("Tab gave %q", string(e.buf))
 	}
 }

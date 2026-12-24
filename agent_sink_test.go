@@ -15,6 +15,7 @@ import (
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // recordingSink keeps what a turn shows, the way a subagent's sink does.
@@ -140,13 +141,13 @@ func TestRecordToolOutputNumberedIsUniqueUnderConcurrency(t *testing.T) {
 			for i := range each {
 				response := fmt.Sprintf("r%d-%d", g, i)
 				opts.record(history.Entry{Type: "tool_call", ToolName: "read_file", ResponseID: response})
-				n, ok := history.RecordOutput(opts.stamp(history.Entry{Type: "tool_output", ToolName: "read_file", Content: response, ResponseID: response, Status: "ok"}), warnf)
+				n, ok := history.RecordOutput(opts.stamp(history.Entry{Type: "tool_output", ToolName: "read_file", Content: response, ResponseID: response, Status: "ok"}), ui.Warnf)
 				if !ok {
 					t.Error("expected a number")
 					return
 				}
 				// The number names this goroutine's output.
-				if _, content, err := toolOutputs(warnf)(n); err != nil || content != response {
+				if _, content, err := toolOutputs(ui.Warnf)(n); err != nil || content != response {
 					t.Errorf("output %d: got %q %v, want %q", n, content, err, response)
 				}
 				numbers <- n
@@ -177,8 +178,8 @@ func TestInputWaitCountsAgainstTheTurn(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 	before := inputWaited(nil)
-	t.Cleanup(func() { inputWaitTotal.Add(-int64(time.Second)) })
-	inputWaitTotal.Add(int64(time.Second))
+	t.Cleanup(func() { ui.InputWaitTotal.Add(-int64(time.Second)) })
+	ui.InputWaitTotal.Add(int64(time.Second))
 	if got := inputWaited(nil) - before; got != time.Second {
 		t.Fatalf("the global counter grew by %s", got)
 	}

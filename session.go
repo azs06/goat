@@ -16,6 +16,7 @@ import (
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -53,7 +54,7 @@ func saveSession(cfg *config) {
 		return
 	}
 	if err := sessionSaver(history.SessionPath, sessionFromConfig(cfg)); err != nil {
-		warnf("failed to save the session: %v", err)
+		ui.Warnf("failed to save the session: %v", err)
 	}
 }
 
@@ -64,7 +65,7 @@ func archiveSession(cfg *config) {
 		return
 	}
 	if err := sessionSaver(history.PreviousSessionPath, sessionFromConfig(cfg)); err != nil {
-		warnf("failed to keep the previous session: %v", err)
+		ui.Warnf("failed to keep the previous session: %v", err)
 	}
 }
 
@@ -139,7 +140,7 @@ func restoreSavedConversation(cfg *config, saved *history.Session) {
 	if saved == nil {
 		if cfg.model.Provider == provider.OpenAI {
 			if responseID, conversationID, err := history.LatestResumable(); err != nil {
-				warnf("failed to load saved conversation context: %v", err)
+				ui.Warnf("failed to load saved conversation context: %v", err)
 			} else if responseID != "" {
 				// Continue the last OpenAI conversation in the history log, under the
 				// history scope it was recorded in (none, from before sessions existed).
@@ -171,21 +172,21 @@ func restoreSavedConversation(cfg *config, saved *history.Session) {
 	// saved one for /resume.
 	previous, _ := history.LoadSession(history.PreviousSessionPath)
 	if err := sessionSaver(history.PreviousSessionPath, *saved); err != nil {
-		warnf("failed to keep the saved conversation: %v", err)
+		ui.Warnf("failed to keep the saved conversation: %v", err)
 		return
 	}
 	if previous != nil && !previous.Conversation.IsEmpty() && previous.Conversation.Fits(cfg.model) {
 		adoptSavedConversation(cfg, previous)
 		saveSession(cfg)
-		fmt.Println(formatNotice(fmt.Sprintf("Continuing the earlier %s conversation; the %s one is kept and /resume switches to it.", previous.Model, saved.Model)))
+		fmt.Println(ui.FormatNotice(fmt.Sprintf("Continuing the earlier %s conversation; the %s one is kept and /resume switches to it.", previous.Model, saved.Model)))
 		return
 	}
 
 	startConversation(cfg, conversationState{})
 	if err := provider.Unavailable(saved.Conversation.Provider); err == nil {
-		fmt.Println(formatNotice(fmt.Sprintf("The saved %s conversation does not carry over to %s; it was kept, and /resume restores it.", saved.Model, cfg.model)))
+		fmt.Println(ui.FormatNotice(fmt.Sprintf("The saved %s conversation does not carry over to %s; it was kept, and /resume restores it.", saved.Model, cfg.model)))
 	} else {
-		fmt.Println(formatNotice(fmt.Sprintf("The saved %s conversation was kept; /resume restores it once %s can be used (%v).", saved.Model, saved.Conversation.Provider, err)))
+		fmt.Println(ui.FormatNotice(fmt.Sprintf("The saved %s conversation was kept; /resume restores it once %s can be used (%v).", saved.Model, saved.Conversation.Provider, err)))
 	}
 }
 
@@ -199,7 +200,7 @@ func startNewConversation(cfg *config, saved *history.Session) {
 	}
 	if err := sessionSaver(history.PreviousSessionPath, *saved); err != nil {
 		// session.json is then the only copy; this run leaves it be, and -c continues it.
-		warnf("failed to keep the saved conversation for /resume: %v; this run will not be saved, and goat -c continues the saved one", err)
+		ui.Warnf("failed to keep the saved conversation for /resume: %v; this run will not be saved, and goat -c continues the saved one", err)
 		history.ActiveConversationID = history.NewConversationID()
 		cfg.ephemeral = true
 		return
@@ -215,25 +216,25 @@ func startNewConversation(cfg *config, saved *history.Session) {
 func migrateLegacyState(oneShot bool) {
 	result, err := workspace.MigrateLegacyState()
 	if err != nil {
-		warnf("could not move %s out of the workspace: %v", workspace.StateDirName, err)
+		ui.Warnf("could not move %s out of the workspace: %v", workspace.StateDirName, err)
 		return
 	}
 	if len(result.Moved) > 0 {
 		message := fmt.Sprintf("Moved goat's files from %s to %s.", workspace.StateDirName, textfmt.DisplayPath(result.Root))
 		switch {
 		case !oneShot:
-			fmt.Println(formatNotice(message))
-		case stderrColor():
-			fmt.Fprintln(os.Stderr, formatNotice(message))
+			fmt.Println(ui.FormatNotice(message))
+		case ui.StderrColor():
+			fmt.Fprintln(os.Stderr, ui.FormatNotice(message))
 		default:
 			fmt.Fprintln(os.Stderr, message)
 		}
 	}
 	if len(result.Clashed) > 0 {
-		warnf("%s still holds %s: %s already has files of those names, so they were left; remove them from %s once you no longer need them", workspace.StateDirName, strings.Join(result.Clashed, ", "), textfmt.DisplayPath(result.Root), workspace.StateDirName)
+		ui.Warnf("%s still holds %s: %s already has files of those names, so they were left; remove them from %s once you no longer need them", workspace.StateDirName, strings.Join(result.Clashed, ", "), textfmt.DisplayPath(result.Root), workspace.StateDirName)
 	}
 	for _, name := range slices.Sorted(maps.Keys(result.Failed)) {
-		warnf("could not move %s/%s to %s: %v", workspace.StateDirName, name, textfmt.DisplayPath(result.Root), result.Failed[name])
+		ui.Warnf("could not move %s/%s to %s: %v", workspace.StateDirName, name, textfmt.DisplayPath(result.Root), result.Failed[name])
 	}
 }
 
@@ -248,7 +249,7 @@ func commandClear(ctx context.Context, c *config, args []string) error {
 	// in agentNotices just dropped: a wait from here gives them again.
 	c.agents.forgetDelivered()
 	history.Record(history.Entry{Type: "reset", Provider: c.model.Provider})
-	fmt.Println(formatSuccess("Started a new conversation. /resume brings the previous one back."))
+	fmt.Println(ui.FormatSuccess("Started a new conversation. /resume brings the previous one back."))
 	// A new conversation starts under a fresh banner with the current model and effort.
 	if style.Enabled() {
 		fmt.Println()
@@ -305,7 +306,7 @@ func commandResume(ctx context.Context, c *config, args []string) error {
 	c.agents.forgetDelivered()
 	saveSession(c)
 
-	fmt.Println(formatSuccess(fmt.Sprintf("Resumed the previous conversation on %s%s. /resume again switches back.", c.model, effortNote)))
+	fmt.Println(ui.FormatSuccess(fmt.Sprintf("Resumed the previous conversation on %s%s. /resume again switches back.", c.model, effortNote)))
 	printModelLine(c)
 	return nil
 }

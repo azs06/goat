@@ -14,6 +14,7 @@ import (
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // runInteractive is the prompt loop: it reads a prompt or command, runs it, and
@@ -28,22 +29,22 @@ func runInteractive(cfg *config) {
 		serveIdleApprovals(cfg)
 		// Messages queued during the last turn run before the prompt comes back.
 		var err error
-		text, queued := nextQueuedInput()
+		text, queued := ui.NextQueuedInput()
 		if queued {
-			fmt.Println("\n" + renderUserMessage(text, terminalWidth()))
+			fmt.Println("\n" + ui.RenderUserMessage(text, ui.TerminalWidth()))
 		} else {
 			text, err = readPrompt(cfg, gap)
 		}
 		gap = true
-		if errors.Is(err, errUIEvent) {
+		if errors.Is(err, ui.ErrEvent) {
 			// A subagent asked or finished while the prompt waited: dealt with at the top
 			// of the loop, then the prompt comes back with what was typed.
 			gap = false
 			continue
 		}
-		openedAgents := errors.Is(err, errOpenAgents)
+		openedAgents := errors.Is(err, ui.ErrOpenAgents)
 		if openedAgents {
-			text, err = agentsCommandLine, nil
+			text, err = ui.AgentsCommand, nil
 		}
 		if errors.Is(err, context.Canceled) {
 			if time.Since(lastInterrupt) < exitConfirmWindow {
@@ -51,7 +52,7 @@ func runInteractive(cfg *config) {
 				return
 			}
 			lastInterrupt = time.Now()
-			fmt.Println(formatNotice("Press Ctrl-C again to exit."))
+			fmt.Println(ui.FormatNotice("Press Ctrl-C again to exit."))
 			continue
 		}
 		if err != nil {
@@ -67,7 +68,7 @@ func runInteractive(cfg *config) {
 		}
 
 		err = handleInput(cfg, text)
-		stopSpinner()
+		ui.StopSpinner()
 		if openedAgents {
 			// The prompt left no line behind for Ctrl-G, so none goes above the next.
 			gap = false
@@ -75,7 +76,7 @@ func runInteractive(cfg *config) {
 		if err != nil {
 			// Nothing queued is sent after a turn that was interrupted or failed; it
 			// waits in the prompt instead.
-			returnQueueToPrompt(cfg.input)
+			ui.ReturnQueueToPrompt(cfg.input)
 		}
 		switch {
 		case err == nil:
@@ -84,12 +85,12 @@ func runInteractive(cfg *config) {
 			return
 		case errors.Is(err, context.Canceled):
 			if style.Enabled() {
-				fmt.Println("\n" + formatWarning("Interrupted "+style.Glyphs().Dot+" tell goat what to do instead"))
+				fmt.Println("\n" + ui.FormatWarning("Interrupted "+style.Glyphs().Dot+" tell goat what to do instead"))
 			} else {
 				fmt.Println("\nInterrupted.")
 			}
 		default:
-			fmt.Println(formatError(err.Error()))
+			fmt.Println(ui.FormatError(err.Error()))
 		}
 	}
 }
@@ -117,13 +118,13 @@ func handleInput(cfg *config, text string) error {
 	queueing := cfg.interactive && style.Enabled()
 	started := time.Now()
 	before, _ := history.Load()
-	err := runWithInputGuard(queueing, func() error {
+	err := ui.RunWithInputGuard(queueing, func() error {
 		if queueing {
-			fmt.Print(bracketedPasteOn)
-			defer fmt.Print(bracketedPasteOff)
-			setTurnFooter(turnFooterParts(cfg, !isShell && cmd == nil))
-			startKeyCapture(ctx, cfg.input)
-			defer stopKeyCapture()
+			fmt.Print(ui.BracketedPasteOn)
+			defer fmt.Print(ui.BracketedPasteOff)
+			ui.SetTurnFooter(turnFooterParts(cfg, !isShell && cmd == nil))
+			ui.StartKeyCapture(ctx, cfg.input)
+			defer ui.StopKeyCapture()
 		}
 		switch {
 		case isShell:
@@ -138,9 +139,9 @@ func handleInput(cfg *config, text string) error {
 	})
 	if cmd == nil && !isShell && err == nil && style.Enabled() {
 		if elapsed := time.Since(started); elapsed >= time.Second {
-			stopSpinner()
+			ui.StopSpinner()
 			cost, cache := history.TurnUsageText(before)
-			fmt.Fprintln(activityOut, "\n"+renderWorked(elapsed, cost, cache))
+			fmt.Fprintln(ui.ActivityOut, "\n"+ui.RenderWorked(elapsed, cost, cache))
 		}
 	}
 	return err
@@ -169,38 +170,38 @@ func readPrompt(cfg *config, gap bool) (string, error) {
 		return text, err
 	}
 
-	width := terminalWidth()
+	width := ui.TerminalWidth()
 	if gap {
 		fmt.Println()
 	}
 	parts := footerParts(cfg)
-	drawFooter := func() string { return renderFooter(liveFooterParts(parts), width) }
+	drawFooter := func() string { return ui.RenderFooter(ui.LiveFooterParts(parts), width) }
 	footer := drawFooter()
-	if text, ok, err := editPrompt(ctx, cfg.input, cfg.promptHistory, footer, width, sessionImages{cfg}, cfg.agents.promptEvents(drawFooter)); ok {
+	if text, ok, err := ui.EditPrompt(ctx, cfg.input, cfg.promptHistory, footer, width, sessionImages{cfg}, cfg.agents.promptEvents(drawFooter)); ok {
 		if err == nil && strings.TrimSpace(text) != "" {
-			cfg.promptHistory = rememberPrompt(cfg.promptHistory, text)
-			fmt.Println(renderUserMessage(text, width))
+			cfg.promptHistory = ui.RememberPrompt(cfg.promptHistory, text)
+			fmt.Println(ui.RenderUserMessage(text, width))
 		}
 		return text, err
 	}
 
 	// The terminal could not be put in cbreak mode: read a whole line with the
 	// terminal echoing it.
-	fmt.Print(renderPromptFrame(footer, width))
+	fmt.Print(ui.RenderPromptFrame(footer, width))
 	text, err := cfg.input.ReadLine(ctx)
 	if err != nil {
 		// The cursor is still on the prompt line: clear from the rule above it down.
 		fmt.Print("\r\x1b[1A\x1b[J")
 		return text, err
 	}
-	if !cfg.input.lastTerminated {
+	if !cfg.input.LastTerminated {
 		// Ended with Ctrl-D rather than Enter: nothing moved the cursor below the input
 		// yet, which the cleanup expects.
 		fmt.Print("\r\n")
 	}
-	fmt.Print(renderPromptCleanup(text, width))
+	fmt.Print(ui.RenderPromptCleanup(text, width))
 	if strings.TrimSpace(text) != "" {
-		fmt.Println(renderUserMessage(text, width))
+		fmt.Println(ui.RenderUserMessage(text, width))
 	}
 	return text, nil
 }
@@ -223,7 +224,7 @@ func printBanner(cfg *config) {
 	if state, ok := gitinfo.Read(); ok {
 		git = state.FooterText()
 	}
-	fmt.Println(renderBanner(cfg.model.String(), string(cfg.reasoningEffort), textfmt.DisplayPath(cwd), git, terminalWidth()))
+	fmt.Println(ui.RenderBanner(cfg.model.String(), string(cfg.reasoningEffort), textfmt.DisplayPath(cwd), git, ui.TerminalWidth()))
 }
 
 // printModelLine restates the banner's model row after the model or effort changed, so
@@ -231,7 +232,7 @@ func printBanner(cfg *config) {
 // and already names the change, so it gets nothing.
 func printModelLine(cfg *config) {
 	if style.Enabled() {
-		fmt.Println(renderModelLine(cfg.model.String(), string(cfg.reasoningEffort), terminalWidth()))
+		fmt.Println(ui.RenderModelLine(cfg.model.String(), string(cfg.reasoningEffort), ui.TerminalWidth()))
 	}
 }
 
@@ -240,17 +241,17 @@ func printWelcome(cfg *config) {
 	printBanner(cfg)
 	switch {
 	case !cfg.conversation.conversation.IsEmpty():
-		fmt.Println(formatNotice("Continuing the saved conversation."))
+		fmt.Println(ui.FormatNotice("Continuing the saved conversation."))
 	case cfg.keptPrevious:
-		fmt.Println(formatNotice("New conversation; /resume brings back the previous one."))
+		fmt.Println(ui.FormatNotice("New conversation; /resume brings back the previous one."))
 	}
 	if sources := projectInstructionSources(); len(sources) > 0 {
-		fmt.Println(formatNotice("Project instructions: " + strings.Join(sources, ", ") + " (sent with each new conversation)."))
+		fmt.Println(ui.FormatNotice("Project instructions: " + strings.Join(sources, ", ") + " (sent with each new conversation)."))
 	}
-	if cfg.approver.autoApprove.Load() {
+	if cfg.approver.AutoApprove.Load() {
 		message := "run_bash commands are auto-approved (GOAT_AUTO_APPROVE_BASH)."
 		if style.Enabled() {
-			message = formatWarning(message)
+			message = ui.FormatWarning(message)
 		}
 		fmt.Println(message)
 	}
@@ -281,7 +282,7 @@ func footerParts(cfg *config) []string {
 			cache = history.ConversationCacheUsage(entries).HitText()
 		}
 	}
-	if cfg.approver != nil && cfg.approver.autoApprove.Load() {
+	if cfg.approver != nil && cfg.approver.AutoApprove.Load() {
 		parts = append(parts, "auto-approve on")
 	}
 	// The cache hit rate comes after the parts that matter more on a narrow terminal.

@@ -50,7 +50,7 @@ func TestFirstMessageListsTheSkills(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if items := commandArgumentCompletions(cfg)("skill", "re"); len(items) != 1 || items[0].text != "/skill review" {
+	if items := commandArgumentCompletions(cfg)("skill", "re"); len(items) != 1 || items[0].Text != "/skill review" {
 		t.Errorf("completions %+v", items)
 	}
 }

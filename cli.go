@@ -12,6 +12,7 @@ import (
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/terminal"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // version is set at build time with -ldflags "-X main.version=v1.2.3"; otherwise it is
@@ -185,12 +186,12 @@ func runOneShot(cfg *config, opts cliOptions) int {
 	if prompt == "" {
 		var err error
 		if prompt, err = readPromptFromStdin(); err != nil {
-			fmt.Fprintln(os.Stderr, formatError(err.Error()))
+			fmt.Fprintln(os.Stderr, ui.FormatError(err.Error()))
 			return 2
 		}
 	}
 	if prompt == "" {
-		fmt.Fprintln(os.Stderr, formatError("the prompt is empty"))
+		fmt.Fprintln(os.Stderr, ui.FormatError("the prompt is empty"))
 		return 2
 	}
 
@@ -202,14 +203,14 @@ func runOneShot(cfg *config, opts cliOptions) int {
 		cfg.promptFingerprint = promptFingerprint(cfg.codeMode)
 	}
 
-	activityOut = os.Stderr
+	ui.ActivityOut = os.Stderr
 	err := handleInput(cfg, prompt)
-	stopSpinner()
+	ui.StopSpinner()
 	switch {
 	case err == nil, errors.Is(err, errExitRequested):
 		return 0
 	default:
-		fmt.Fprintln(os.Stderr, formatError(err.Error()))
+		fmt.Fprintln(os.Stderr, ui.FormatError(err.Error()))
 		return 1
 	}
 }

@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/history"
-	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/testutil"
+	"github.com/azs06/goat/internal/ui"
 )
 
 func TestShellEscapeRunsAndGoesWithTheNextMessage(t *testing.T) {
@@ -71,7 +71,7 @@ func TestShellEscapeNeedsATerminalOrAutoApproval(t *testing.T) {
 	if err := handleInput(cfg, "!"); err == nil {
 		t.Fatal("expected an empty command to be refused")
 	}
-	cfg.approver.autoApprove.Store(true)
+	cfg.approver.AutoApprove.Store(true)
 	out := testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "!echo allowed"); err != nil {
 			t.Fatal(err)
@@ -86,7 +86,7 @@ func TestOneShotPromptIsNeverAShellCommand(t *testing.T) {
 	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("ok").Stop("end_turn", ""))
 	cfg := seamConfig(t, fake.Provider(true))
 	cfg.oneShot = true
-	cfg.approver.autoApprove.Store(true)
+	cfg.approver.AutoApprove.Store(true)
 	sessionSaver = func(string, history.Session) error { return nil }
 	t.Cleanup(func() { sessionSaver = history.WriteSession })
 	testutil.CaptureStdout(t, func() {
@@ -116,19 +116,6 @@ func TestShellEscapeStopsOnCtrlC(t *testing.T) {
 	}
 }
 
-func TestPromptEditorShowsTheShellHint(t *testing.T) {
-	testutil.WithColor(t, true)
-	e := &promptEditor{}
-	typeKeys(t, e, "!", "l", "s")
-	plain := style.StripANSI(e.render("FOOTER", 60))
-	if strings.Contains(plain, "FOOTER") || !strings.Contains(plain, "workspace shell") {
-		t.Fatalf("expected the shell hint in place of the footer: %q", plain)
-	}
-	if w := style.VisibleWidth(renderShellHint(30)); w > 29 {
-		t.Fatalf("hint is %d wide", w)
-	}
-}
-
 func TestShellOutputIsNotSentTwiceAfterAStoppedReply(t *testing.T) {
 	fake := testutil.NewFakeAnthropic(t,
 		testutil.NewSSE("msg_1").Text("Cut off").Stop("max_tokens", ""),
@@ -154,7 +141,7 @@ func TestShellOutputIsNotSentTwiceAfterAStoppedReply(t *testing.T) {
 }
 
 func TestShellEscapeRunsOnlyItsFirstLine(t *testing.T) {
-	resetQueueForTest(t)
+	ui.ResetQueueForTest(t)
 	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	testutil.WithColor(t, false)
 	cfg.interactive = true
@@ -170,10 +157,10 @@ func TestShellEscapeRunsOnlyItsFirstLine(t *testing.T) {
 	if _, err := os.Stat("was_run"); err == nil {
 		t.Fatal("the line after the command must not run in the shell")
 	}
-	if text, ok := nextQueuedInput(); !ok || text != "touch was_run" {
+	if text, ok := ui.NextQueuedInput(); !ok || text != "touch was_run" {
 		t.Fatalf("expected the message queued for the model, got %q %v", text, ok)
 	}
-	if text, ok := nextQueuedInput(); !ok || text != "/status" {
+	if text, ok := ui.NextQueuedInput(); !ok || text != "/status" {
 		t.Fatalf("expected the command queued on its own, got %q %v", text, ok)
 	}
 }

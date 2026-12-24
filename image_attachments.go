@@ -12,6 +12,7 @@ import (
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // promptImage is an image attached at the prompt, waiting for the message that names
@@ -142,6 +143,6 @@ func commandPaste(ctx context.Context, c *config, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(formatSuccess(fmt.Sprintf("Attached the clipboard image as %s; it goes with your next message.", label)))
+	fmt.Println(ui.FormatSuccess(fmt.Sprintf("Attached the clipboard image as %s; it goes with your next message.", label)))
 	return nil
 }

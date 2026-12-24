@@ -3,10 +3,8 @@ package main
 import (
 	"context"
 	"errors"
-	"io"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/azs06/goat/internal/tools"
 )
@@ -69,81 +67,6 @@ func TestLookupCommandOnlyMatchesWholeLineOrSlashPrefix(t *testing.T) {
 func TestCommandExitReturnsExitRequest(t *testing.T) {
 	if err := commandExit(context.Background(), &config{}, nil); !errors.Is(err, errExitRequested) {
 		t.Fatalf("expected errExitRequested, got %v", err)
-	}
-}
-
-func TestLineReaderReturnsEOFAfterLastLine(t *testing.T) {
-	reader := newLineReader(strings.NewReader("first\r\nsecond"))
-
-	for _, want := range []string{"first", "second"} {
-		got, err := reader.ReadLine(context.Background())
-		if err != nil || got != want {
-			t.Fatalf("expected %q, got %q (%v)", want, got, err)
-		}
-	}
-
-	for i := 0; i < 2; i++ {
-		if _, err := reader.ReadLine(context.Background()); !errors.Is(err, io.EOF) {
-			t.Fatalf("expected io.EOF, got %v", err)
-		}
-	}
-}
-
-func TestLineReaderKeepsLineFromCancelledRead(t *testing.T) {
-	pipeReader, pipeWriter := io.Pipe()
-	reader := newLineReader(pipeReader)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := reader.ReadLine(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected the read to give up, got %v", err)
-	}
-
-	go pipeWriter.Write([]byte("typed later\n"))
-	got, err := reader.ReadLine(context.Background())
-	if err != nil || got != "typed later" {
-		t.Fatalf("expected the abandoned read's line, got %q (%v)", got, err)
-	}
-}
-
-func TestBashApproverAnswers(t *testing.T) {
-	approver := &bashApprover{input: newLineReader(strings.NewReader("y\nn\nplease use make instead\na\n")), interactive: true}
-
-	if err := approver.approve(context.Background(), "ls", "."); err != nil {
-		t.Fatalf("expected yes to approve, got %v", err)
-	}
-	if err := approver.approve(context.Background(), "rm -rf build", "."); !errors.Is(err, errBashCommandDeclined) {
-		t.Fatalf("expected no to decline, got %v", err)
-	}
-	err := approver.approve(context.Background(), "go build", ".")
-	if !errors.Is(err, errBashCommandDeclined) || !strings.Contains(err.Error(), "please use make instead") {
-		t.Fatalf("expected feedback to decline with the message, got %v", err)
-	}
-	if err := approver.approve(context.Background(), "ls", "."); err != nil || !approver.autoApprove.Load() {
-		t.Fatalf("expected always to approve and stick, got %v (auto=%v)", err, approver.autoApprove.Load())
-	}
-	if err := approver.approve(context.Background(), "ls", "."); err != nil {
-		t.Fatalf("expected auto approval without reading input, got %v", err)
-	}
-}
-
-func TestBashApproverDeclinesWhenInputCloses(t *testing.T) {
-	approver := &bashApprover{input: newLineReader(strings.NewReader("")), interactive: true}
-	if err := approver.approve(context.Background(), "ls", "."); !errors.Is(err, errBashCommandDeclined) {
-		t.Fatalf("expected closed input to decline, got %v", err)
-	}
-}
-
-func TestBashApproverDeclinesWithoutTerminalAndLeavesInputAlone(t *testing.T) {
-	input := newLineReader(strings.NewReader("next scripted prompt\n"))
-	approver := &bashApprover{input: input}
-
-	err := approver.approve(context.Background(), "ls", ".")
-	if !errors.Is(err, errBashCommandDeclined) || !strings.Contains(err.Error(), "GOAT_AUTO_APPROVE_BASH") {
-		t.Fatalf("expected a non-interactive decline, got %v", err)
-	}
-	if line, err := input.ReadLine(context.Background()); err != nil || line != "next scripted prompt" {
-		t.Fatalf("expected the next prompt to remain unread, got %q (%v)", line, err)
 	}
 }
 

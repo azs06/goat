@@ -14,6 +14,7 @@ import (
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // This file runs the foreground spawn_agent calls of one response side by side. The
@@ -282,7 +283,7 @@ func (h *agentHost) followMember(ctx context.Context, target *groupMember) (stri
 		parentCase, giveUpCase, typedCase := -1, -1, -1
 		if !interrupted {
 			typedCase = len(cases)
-			cases = append(cases, reflect.SelectCase{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(lineQueued)})
+			cases = append(cases, reflect.SelectCase{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(ui.LineQueued)})
 		}
 		if parentDone != nil && !interrupted {
 			parentCase = len(cases)
@@ -313,7 +314,7 @@ func (h *agentHost) followMember(ctx context.Context, target *groupMember) (stri
 			for _, m := range g.members {
 				if m.turnDone != nil && !m.done {
 					id := g.agent(m).ID
-					showAgentActivity(formatNotice(id+" is still winding down; it goes on in the background (/agents "+id+").") + "\n")
+					showAgentActivity(ui.FormatNotice(id+" is still winding down; it goes on in the background (/agents "+id+").") + "\n")
 				}
 			}
 			return "", ctx.Err()
@@ -375,7 +376,7 @@ func (h *agentHost) showGroup(g *spawnGroup) {
 	if b.Len() > 0 {
 		showAgentActivity(b.String())
 	}
-	relabelSpinner(groupSpinnerLabel(len(g.members), activities, g.queued()))
+	ui.RelabelSpinner(groupSpinnerLabel(len(g.members), activities, g.queued()))
 }
 
 // groupSpinnerLabel is what the spinner says while a group runs: how many agents, what

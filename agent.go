@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -13,11 +11,10 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/history"
-	"github.com/azs06/goat/internal/markdown"
 	"github.com/azs06/goat/internal/provider"
-	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 )
 
 const (
@@ -104,7 +101,7 @@ type turnOptions struct {
 	// sink, when set, is where the turn shows its work instead of the terminal.
 	sink agentSink
 	// inputWait, when set, counts the time the turn waited on the user instead of
-	// inputWaitTotal, so it is not counted as tool run time.
+	// ui.InputWaitTotal, so it is not counted as tool run time.
 	inputWait *atomic.Int64
 	// livePlanMode, when set, is asked before each tool call whether plan mode is on,
 	// in place of planMode, so a change partway through the turn applies to the next call.
@@ -134,7 +131,7 @@ func (o turnOptions) record(entry history.Entry) {
 // agent's events for a subagent, whose goroutine must never touch the terminal.
 func (o turnOptions) warnf(format string, args ...any) {
 	if o.sink == nil {
-		warnf(format, args...)
+		ui.Warnf(format, args...)
 		return
 	}
 	sinkWarnf(o.sink, format, args...)
@@ -155,12 +152,12 @@ func (o turnOptions) stamp(entry history.Entry) history.Entry {
 }
 
 // inputWaited is the total time spent waiting on the user, from counter when set or
-// else inputWaitTotal.
+// else ui.InputWaitTotal.
 func inputWaited(counter *atomic.Int64) time.Duration {
 	if counter != nil {
 		return time.Duration(counter.Load())
 	}
-	return time.Duration(inputWaitTotal.Load())
+	return time.Duration(ui.InputWaitTotal.Load())
 }
 
 func sleepWithContext(ctx context.Context, delay time.Duration) error {
@@ -172,24 +169,6 @@ func sleepWithContext(ctx context.Context, delay time.Duration) error {
 		return ctx.Err()
 	case <-timer.C:
 		return nil
-	}
-}
-
-// printModelText shows streamed assistant text. On a color terminal it goes through
-// the markdown renderer, which prints each line once it is complete; plain output is
-// printed as it arrives. Either way control characters are made visible first (carriage
-// returns are dropped), so model text cannot move the cursor, clear the screen or set
-// the window title. Lines are printed above the spinner, which stays under them with
-// the input line, so where to type never disappears while the reply streams.
-func printModelText(md *markdown.Stream, text string) {
-	text = textfmt.EscapeControls(strings.ReplaceAll(text, "\r", ""))
-	if !style.Enabled() || md == nil {
-		fmt.Print(text)
-		return
-	}
-	if out := md.Write(text); out != "" {
-		relabelSpinner("Writing")
-		printAboveSpinner(out)
 	}
 }
 
@@ -253,30 +232,6 @@ func prepareToolOutputForModel(toolName, output string) string {
 	return output
 }
 
-// toolRenderWidth is the width tool blocks are fitted to. Plain output (pipes, logs,
-// NO_COLOR) is never clipped, so logs keep the full command and error text.
-func toolRenderWidth() int {
-	if !style.Enabled() {
-		return math.MaxInt32
-	}
-	return terminalWidth()
-}
-
-// activityOut is where tool calls are shown. A -p run sends them to stderr, so stdout
-// holds only the reply.
-var activityOut io.Writer = os.Stdout
-
-// logToolCallStart prints the "● Name(args)" header for a tool call. The leading blank
-// line separates it from the assistant text or tool block before it.
-func logToolCallStart(toolCall provider.ToolCall) {
-	fmt.Fprint(activityOut, "\n"+renderToolHeader(toolCall, toolRenderWidth())+"\n")
-}
-
-// logToolCallResult prints a finished tool call's result under its header.
-func logToolCallResult(toolCall provider.ToolCall, output string, err error, elapsed time.Duration) {
-	fmt.Fprintln(activityOut, renderToolResult(toolCall, output, err, elapsed, toolRenderWidth()))
-}
-
 // runToolCalls executes every tool call in resp and returns one result per call. Once
 // ctx is cancelled the remaining calls are answered without being run, so the results
 // always cover every call.
@@ -313,7 +268,7 @@ func runToolCalls(ctx context.Context, providerName string, opts turnOptions, re
 
 		// Time spent waiting on the user (a run_bash approval) is not the tool's run time.
 		started, waitedBefore := time.Now(), inputWaited(opts.inputWait)
-		opts.sink.Status("Running " + toolDisplayName(toolCall.Name))
+		opts.sink.Status("Running " + ui.ToolDisplayName(toolCall.Name))
 		planMode := opts.planMode
 		if opts.livePlanMode != nil {
 			planMode = opts.livePlanMode()
@@ -373,7 +328,7 @@ func toolOutputs(warn history.WarnFunc) tools.OutputSource {
 		if err != nil {
 			return "", "", err
 		}
-		return toolTitle(run.Call.ToolName, run.Call.Arguments), run.Output.Content, nil
+		return ui.ToolTitle(run.Call.ToolName, run.Call.Arguments), run.Output.Content, nil
 	}
 }
 

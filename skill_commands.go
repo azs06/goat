@@ -8,13 +8,14 @@ import (
 
 	"github.com/azs06/goat/internal/skills"
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // commandSkills lists the skills, and any SKILL.md that could not be used.
 func commandSkills(ctx context.Context, c *config, args []string) error {
 	found, problems := skills.Discover(skills.Roots())
 	if len(found) == 0 {
-		fmt.Println(formatNotice("No skills. Put one in .agents/skills/<name>/SKILL.md, or ~/.config/goat/skills/<name>/SKILL.md for every project."))
+		fmt.Println(ui.FormatNotice("No skills. Put one in .agents/skills/<name>/SKILL.md, or ~/.config/goat/skills/<name>/SKILL.md for every project."))
 	} else {
 		fmt.Println(style.Strong.Render(fmt.Sprintf("Skills (%d)", len(found))))
 		fmt.Println()
@@ -26,7 +27,7 @@ func commandSkills(ctx context.Context, c *config, args []string) error {
 			}
 			rows = append(rows, [2]string{skill.Name, detail + style.Muted.Render(")")})
 		}
-		fmt.Println(renderKeyValues(rows))
+		fmt.Println(ui.RenderKeyValues(rows))
 	}
 	for _, problem := range problems {
 		fmt.Println(style.Muted.Render("Not loaded: " + problem))

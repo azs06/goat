@@ -11,6 +11,7 @@ import (
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 )
 
 func commandCodeMode(ctx context.Context, c *config, args []string) error {
@@ -27,9 +28,9 @@ func commandCodeMode(ctx context.Context, c *config, args []string) error {
 		c.codeMode = !c.codeMode
 	}
 	if c.codeMode {
-		fmt.Println(formatNotice("Code mode on: goat can batch tool calls in one run_code script. ") + style.Muted.Render("Scripts run inside goat, and a runaway one can still crash it; goat -c continues. /codemode again to turn it off."))
+		fmt.Println(ui.FormatNotice("Code mode on: goat can batch tool calls in one run_code script. ") + style.Muted.Render("Scripts run inside goat, and a runaway one can still crash it; goat -c continues. /codemode again to turn it off."))
 	} else {
-		fmt.Println(formatSuccess("Code mode off: goat calls tools one at a time."))
+		fmt.Println(ui.FormatSuccess("Code mode off: goat calls tools one at a time."))
 	}
 	return nil
 }
@@ -45,7 +46,7 @@ type nestedRenderer struct {
 	// within its own limits.
 	sink agentSink
 	// inputWait, when set, counts the time the turn waited on the user instead of
-	// inputWaitTotal.
+	// ui.InputWaitTotal.
 	inputWait *atomic.Int64
 }
 
@@ -64,11 +65,11 @@ func (r *nestedRenderer) Start(call provider.ToolCall) func(string, error) {
 		return func(string, error) {}
 	}
 	r.shown++
-	width := toolRenderWidth() - len(nestedIndent)
-	r.print(textfmt.Indent(renderToolHeader(call, width), nestedIndent))
+	width := ui.ToolRenderWidth() - len(nestedIndent)
+	r.print(textfmt.Indent(ui.RenderToolHeader(call, width), nestedIndent))
 	return func(output string, err error) {
 		elapsed := time.Since(started) - (inputWaited(r.inputWait) - waitedBefore)
-		first, _, _ := strings.Cut(renderToolResult(call, output, err, elapsed, width), "\n")
+		first, _, _ := strings.Cut(ui.RenderToolResult(call, output, err, elapsed, width), "\n")
 		r.print(nestedIndent + first)
 	}
 }
@@ -83,8 +84,8 @@ func (r *nestedRenderer) finish() {
 
 // print writes a line without drawing over the "Running" spinner.
 func (r *nestedRenderer) print(line string) {
-	resume := pauseSpinner()
-	fmt.Fprintln(activityOut, line)
+	resume := ui.PauseSpinner()
+	fmt.Fprintln(ui.ActivityOut, line)
 	resume()
 }
 

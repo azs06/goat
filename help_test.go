@@ -9,6 +9,7 @@ import (
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 )
 
 func TestRenderHelpTable(t *testing.T) {
@@ -28,7 +29,7 @@ func TestRenderHelpTable(t *testing.T) {
 		t.Errorf("colored help differs from plain once unstyled:\n%s", colored)
 	}
 	for _, line := range strings.Split(colored, "\n") {
-		if style.VisibleWidth(line) >= terminalWidth() {
+		if style.VisibleWidth(line) >= ui.TerminalWidth() {
 			t.Errorf("line too wide: %q", line)
 		}
 	}
@@ -65,7 +66,7 @@ func TestRenderToolList(t *testing.T) {
 		}
 	}
 	for _, line := range strings.Split(colored, "\n") {
-		if style.VisibleWidth(line) >= terminalWidth() {
+		if style.VisibleWidth(line) >= ui.TerminalWidth() {
 			t.Errorf("line too wide: %q", line)
 		}
 	}

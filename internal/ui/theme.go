@@ -1,4 +1,4 @@
-package main
+package ui
 
 import (
 	"encoding/json"
@@ -25,13 +25,13 @@ func themePath() (path string, explicit bool) {
 	return settings.File("theme.json"), false
 }
 
-// applyTheme makes the configured theme current: the built-in theme GOAT_THEME names,
+// ApplyTheme makes the configured theme current: the built-in theme GOAT_THEME names,
 // or else the theme file (GOAT_THEME's path, or theme.json in the config directory)
 // layered over the built-in default or the theme its "extends" names. Declarations that
 // cannot be used are warned about and skipped; a file that cannot be read or is not
 // valid JSON leaves the default theme in place. It returns what is in use, such as
 // "the built-in one-dark theme" or the file's path, or "" for the default theme.
-func applyTheme() string {
+func ApplyTheme() string {
 	if name, ok := style.BuiltinName(os.Getenv("GOAT_THEME")); ok {
 		theme, _ := style.Builtin(name)
 		style.Use(theme)
@@ -54,12 +54,12 @@ func applyTheme() string {
 	if err != nil {
 		style.Use(style.Default())
 		if explicit || !errors.Is(err, fs.ErrNotExist) {
-			warnf("theme %s not used: %v", path, err)
+			Warnf("theme %s not used: %v", path, err)
 		}
 		return ""
 	}
 	for _, problem := range problems {
-		warnf("theme %s: %s", path, problem)
+		Warnf("theme %s: %s", path, problem)
 	}
 	style.Use(theme)
 	themeInUse = path
@@ -67,7 +67,7 @@ func applyTheme() string {
 }
 
 // themeInUse is the theme on screen, as config.json's "theme" would name it: a
-// built-in theme's name or a theme file's path. It is what applyTheme or /theme last
+// built-in theme's name or a theme file's path. It is what ApplyTheme or /theme last
 // applied, which a GOAT_THEME from the shell or a theme file that failed to load may
 // differ from.
 var themeInUse string
@@ -82,17 +82,17 @@ func rememberThemeFile(path string) {
 	}
 }
 
-// themeOptions lists the built-in themes, then the theme file when there is one, with
+// ThemeOptions lists the built-in themes, then the theme file when there is one, with
 // the theme in use marked. values holds what each option sets "theme" to.
-func themeOptions() (options []selectOption, values []string) {
-	current := currentThemeSetting()
+func ThemeOptions() (options []Option, values []string) {
+	current := CurrentThemeSetting()
 	currentName, currentIsBuiltin := style.BuiltinName(current)
 	for _, name := range style.BuiltinNames() {
-		options = append(options, selectOption{label: name, hint: themeHints[name], current: currentIsBuiltin && name == currentName})
+		options = append(options, Option{Label: name, Hint: ThemeHints[name], Current: currentIsBuiltin && name == currentName})
 		values = append(values, name)
 	}
 	for _, path := range themeFileCandidates() {
-		options = append(options, selectOption{label: textfmt.DisplayPath(path), hint: "your theme file", current: path == current})
+		options = append(options, Option{Label: textfmt.DisplayPath(path), Hint: "your theme file", Current: path == current})
 		values = append(values, path)
 	}
 	return options, values
@@ -116,28 +116,28 @@ func themeFileCandidates() []string {
 	return files
 }
 
-// currentThemeSetting is the theme in use: a built-in theme's name or the theme file's
+// CurrentThemeSetting is the theme in use: a built-in theme's name or the theme file's
 // path, as config.json's "theme" would say it. The default theme is "default".
-func currentThemeSetting() string {
+func CurrentThemeSetting() string {
 	if themeInUse == "" {
 		return style.DefaultThemeName
 	}
 	return themeInUse
 }
 
-// themeLabel names a theme setting for messages: "one-dark theme" or "theme in
+// ThemeLabel names a theme setting for messages: "one-dark theme" or "theme in
 // ~/.config/goat/theme.json".
-func themeLabel(setting string) string {
+func ThemeLabel(setting string) string {
 	if name, ok := style.BuiltinName(setting); ok {
 		return name + " theme"
 	}
 	return "theme in " + textfmt.DisplayPath(setting)
 }
 
-// switchTheme makes setting, a built-in theme's name or a theme file's path, the theme
+// SwitchTheme makes setting, a built-in theme's name or a theme file's path, the theme
 // now and at the next start: it is saved as "theme" in config.json. A theme file that
 // cannot be used changes nothing.
-func switchTheme(setting string) error {
+func SwitchTheme(setting string) error {
 	theme, ok := style.Builtin(setting)
 	if name, builtin := style.BuiltinName(setting); builtin {
 		setting = name
@@ -151,7 +151,7 @@ func switchTheme(setting string) error {
 			return fmt.Errorf("the theme in %s cannot be used: %w", textfmt.DisplayPath(setting), err)
 		}
 		for _, problem := range problems {
-			warnf("theme %s: %s", setting, problem)
+			Warnf("theme %s: %s", setting, problem)
 		}
 		theme, ok = loaded, true
 	}
@@ -166,14 +166,14 @@ func switchTheme(setting string) error {
 
 	// The shell's GOAT_THEME wins over config.json at the next start, so it is left
 	// alone and only this session changes. Once goat has set it, it is goat's.
-	message := "Switched to the " + themeLabel(setting) + "."
+	message := "Switched to the " + ThemeLabel(setting) + "."
 	if settings.SetInShell("GOAT_THEME") {
-		fmt.Println(formatSuccess(message) + style.Muted.Render(" GOAT_THEME is set in your shell, so it applies again at the next start."))
+		fmt.Println(FormatSuccess(message) + style.Muted.Render(" GOAT_THEME is set in your shell, so it applies again at the next start."))
 		return nil
 	}
 	if settings.ConfigPath() == "" {
 		settings.SetVariable("GOAT_THEME", setting, "/theme")
-		fmt.Println(formatSuccess(message) + style.Muted.Render(" There is no config directory to save it in, so it lasts for this session."))
+		fmt.Println(FormatSuccess(message) + style.Muted.Render(" There is no config directory to save it in, so it lasts for this session."))
 		return nil
 	}
 	settings.SetVariable("GOAT_THEME", setting, textfmt.DisplayPath(settings.ConfigPath()))
@@ -189,14 +189,14 @@ func switchTheme(setting string) error {
 	if err := settings.SaveConfigField("theme", value); err != nil {
 		return fmt.Errorf("switched for this session, but saving it failed: %w", err)
 	}
-	fmt.Println(formatSuccess(message) + style.Muted.Render(" Saved in "+textfmt.DisplayPath(settings.ConfigPath())+"."))
+	fmt.Println(FormatSuccess(message) + style.Muted.Render(" Saved in "+textfmt.DisplayPath(settings.ConfigPath())+"."))
 	return nil
 }
 
-// reloadTheme reads the configured theme again, such as after editing the theme file,
+// ReloadTheme reads the configured theme again, such as after editing the theme file,
 // and lists the built-in themes.
-func reloadTheme() error {
-	using := applyTheme()
+func ReloadTheme() error {
+	using := ApplyTheme()
 	switch {
 	case using == "":
 		wanted, _ := themePath()
@@ -204,8 +204,14 @@ func reloadTheme() error {
 	case strings.HasPrefix(using, "the built-in "):
 		fmt.Println("Using " + using + ".")
 	default:
-		fmt.Println(formatSuccess("Reloaded the theme from " + using))
+		fmt.Println(FormatSuccess("Reloaded the theme from " + using))
 	}
 	fmt.Println(style.Muted.Render("Built-in themes: " + strings.Join(style.BuiltinNames(), ", ") + ". /theme <name> switches."))
 	return nil
+}
+
+// ThemeHints describe the built-in themes.
+var ThemeHints = map[string]string{
+	"default":  "black and white",
+	"one-dark": "colors after Atom's One Dark",
 }

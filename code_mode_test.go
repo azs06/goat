@@ -14,6 +14,7 @@ import (
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // lastToolResult is the content of the last tool_result block a request sent.
@@ -102,9 +103,9 @@ func TestRunCodeRoundTrip(t *testing.T) {
 	)
 
 	var activity strings.Builder
-	previous := activityOut
-	activityOut = &activity
-	t.Cleanup(func() { activityOut = previous })
+	previous := ui.ActivityOut
+	ui.ActivityOut = &activity
+	t.Cleanup(func() { ui.ActivityOut = previous })
 
 	if _, err := sendPromptStream(context.Background(), fake.Provider(true), "count lines", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow, codeMode: true}); err != nil {
 		t.Fatal(err)
@@ -151,9 +152,9 @@ func TestRunCodeIsRefusedWhenCodeModeIsOff(t *testing.T) {
 		testutil.NewSSE("msg_1").ToolUse("toolu_1", "run_code", `{"code":"async () => 1"}`).Stop("tool_use", ""),
 		testutil.NewSSE("msg_2").Text("ok").Stop("end_turn", ""),
 	)
-	previous := activityOut
-	activityOut = io.Discard
-	t.Cleanup(func() { activityOut = previous })
+	previous := ui.ActivityOut
+	ui.ActivityOut = io.Discard
+	t.Cleanup(func() { ui.ActivityOut = previous })
 
 	if _, err := sendPromptStream(context.Background(), fake.Provider(true), "go", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow}); err != nil {
 		t.Fatal(err)
@@ -167,9 +168,9 @@ func TestRunCodeIsRefusedWhenCodeModeIsOff(t *testing.T) {
 func TestNestedRendererCapsTheCallsShown(t *testing.T) {
 	testutil.WithColor(t, false)
 	var out strings.Builder
-	previous := activityOut
-	activityOut = &out
-	t.Cleanup(func() { activityOut = previous })
+	previous := ui.ActivityOut
+	ui.ActivityOut = &out
+	t.Cleanup(func() { ui.ActivityOut = previous })
 
 	r := &nestedRenderer{}
 	for i := 0; i < maxNestedCallsShown+5; i++ {

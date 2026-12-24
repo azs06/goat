@@ -16,6 +16,7 @@ import (
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -81,23 +82,23 @@ var errVerifyFailed = errors.New("the verify command fails")
 // whether it passed; err is set only when the run was interrupted.
 func runVerify(ctx context.Context, command string) (output string, passed bool, err error) {
 	arguments, _ := json.Marshal(map[string]string{"command": command})
-	call := provider.ToolCall{ID: verifyToolName, Name: verifyToolName, Arguments: string(arguments)}
-	logToolCallStart(call)
-	history.Record(history.Entry{Type: "tool_call", ToolName: verifyToolName, Arguments: call.Arguments})
+	call := provider.ToolCall{ID: ui.VerifyToolName, Name: ui.VerifyToolName, Arguments: string(arguments)}
+	ui.LogToolCallStart(call)
+	history.Record(history.Entry{Type: "tool_call", ToolName: ui.VerifyToolName, Arguments: call.Arguments})
 
-	started, waitedBefore := time.Now(), time.Duration(inputWaitTotal.Load())
-	startSpinner("Verifying")
+	started, waitedBefore := time.Now(), time.Duration(ui.InputWaitTotal.Load())
+	ui.StartSpinner("Verifying")
 	output, runErr := workspace.RunBashFor(ctx, command, ".", settings.VerifyTimeout())
-	stopSpinner()
-	logToolCallResult(call, output, runErr, time.Since(started)-(time.Duration(inputWaitTotal.Load())-waitedBefore))
+	ui.StopSpinner()
+	ui.LogToolCallResult(call, output, runErr, time.Since(started)-(time.Duration(ui.InputWaitTotal.Load())-waitedBefore))
 	if runErr != nil {
-		history.Record(history.Entry{Type: "tool_output", ToolName: verifyToolName, Content: runErr.Error(), Status: "error"})
+		history.Record(history.Entry{Type: "tool_output", ToolName: ui.VerifyToolName, Content: runErr.Error(), Status: "error"})
 		if ctx.Err() != nil {
 			return "", false, ctx.Err()
 		}
 		return runErr.Error(), false, nil
 	}
-	history.Record(history.Entry{Type: "tool_output", ToolName: verifyToolName, Content: output, Status: "ok"})
+	history.Record(history.Entry{Type: "tool_output", ToolName: ui.VerifyToolName, Content: output, Status: "ok"})
 	return output, true, nil
 }
 
@@ -114,7 +115,7 @@ func verifyGate() func(ctx context.Context) (string, error) {
 		if err != nil || passed {
 			return "", err
 		}
-		return verifyFailedNote + "\n\nCommand: " + command + "\n" + prepareToolOutputForModel(verifyToolName, output), nil
+		return verifyFailedNote + "\n\nCommand: " + command + "\n" + prepareToolOutputForModel(ui.VerifyToolName, output), nil
 	}
 }
 
@@ -182,13 +183,13 @@ func saveVerifyCommand(command string) error {
 		message += style.Muted.Render(" GOAT_VERIFY is set, and wins over it.")
 	}
 	if settings.ConfigPath() == "" {
-		fmt.Println(formatSuccess(message) + style.Muted.Render(" There is no config directory to save it in, so it lasts for this session."))
+		fmt.Println(ui.FormatSuccess(message) + style.Muted.Render(" There is no config directory to save it in, so it lasts for this session."))
 		return nil
 	}
 	if err := settings.SaveVerifyCommands(); err != nil {
 		return fmt.Errorf("changed for this session, but saving it failed: %w", err)
 	}
-	fmt.Println(formatSuccess(message) + style.Muted.Render(" Saved in "+textfmt.DisplayPath(settings.ConfigPath())+"."))
+	fmt.Println(ui.FormatSuccess(message) + style.Muted.Render(" Saved in "+textfmt.DisplayPath(settings.ConfigPath())+"."))
 	return nil
 }
 

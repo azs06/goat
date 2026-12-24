@@ -12,6 +12,7 @@ import (
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
+	"github.com/azs06/goat/internal/ui"
 )
 
 // config is the running session: its model, its conversation and the settings that
@@ -36,9 +37,9 @@ type config struct {
 	providersMu sync.Mutex
 	providers   map[string]provider.Provider
 
-	input       *lineReader
+	input       *ui.LineReader
 	interactive bool
-	approver    *bashApprover
+	approver    *ui.Approver
 
 	lastPrompt string
 	// commandText is the line of the command being run, for commands that need its
@@ -149,7 +150,7 @@ func (c *config) currentProvider() (provider.Provider, error) {
 
 // keys is where single keys are read from, or nil when goat does not run at an
 // interactive terminal.
-func (c *config) keys() *lineReader {
+func (c *config) keys() *ui.LineReader {
 	if !c.interactive {
 		return nil
 	}
@@ -161,7 +162,7 @@ func (c *config) ask(ctx context.Context, question string) (string, error) {
 	if c.input == nil {
 		return "", io.EOF
 	}
-	resume := suspendInputGuard()
+	resume := ui.SuspendInputGuard()
 	defer resume()
 
 	fmt.Print(question)
@@ -177,13 +178,13 @@ func (c *config) ask(ctx context.Context, question string) (string, error) {
 func loadConfig(opts cliOptions) *config {
 	saved, err := history.LoadSession(history.SessionPath)
 	if err != nil {
-		warnf("failed to load the saved session: %v", err)
+		ui.Warnf("failed to load the saved session: %v", err)
 	}
 
 	model, _ := startupModel(saved, opts.model)
 	autoCompactTokens, err := parseAutoCompactTokens(os.Getenv("GOAT_AUTO_COMPACT_TOKENS"))
 	if err != nil {
-		warnf("invalid GOAT_AUTO_COMPACT_TOKENS: %v; using the default", err)
+		ui.Warnf("invalid GOAT_AUTO_COMPACT_TOKENS: %v; using the default", err)
 		autoCompactTokens = 0
 	}
 
@@ -224,20 +225,20 @@ func startupModel(saved *history.Session, flag string) (provider.Model, string) 
 		if err != nil {
 			if c.source == "config.json" {
 				// Its errors repeat the name, and a key may have been pasted there.
-				warnf("ignoring the model in config.json: goat does not know which provider serves it; write it as provider:model")
+				ui.Warnf("ignoring the model in config.json: goat does not know which provider serves it; write it as provider:model")
 			} else {
-				warnf("ignoring the model from %s: %v", c.source, err)
+				ui.Warnf("ignoring the model from %s: %v", c.source, err)
 			}
 			continue
 		}
 		if unavailable := provider.Unavailable(ref.Provider); unavailable != nil {
 			switch c.source {
 			case "GOAT_MODEL":
-				warnf("ignoring GOAT_MODEL=%s: %v", c.raw, unavailable)
+				ui.Warnf("ignoring GOAT_MODEL=%s: %v", c.raw, unavailable)
 			case "--model":
-				warnf("ignoring --model %s: %v", c.raw, unavailable)
+				ui.Warnf("ignoring --model %s: %v", c.raw, unavailable)
 			case "config.json":
-				warnf("ignoring the model in config.json: %v", unavailable)
+				ui.Warnf("ignoring the model in config.json: %v", unavailable)
 			}
 			continue
 		}
@@ -262,7 +263,7 @@ func startupEffort(saved *history.Session, flag string) provider.Effort {
 		}
 		effort, err := provider.ParseEffort(candidate.value)
 		if err != nil {
-			warnf("invalid effort from %s: %v", candidate.source, err)
+			ui.Warnf("invalid effort from %s: %v", candidate.source, err)
 			continue
 		}
 		return effort

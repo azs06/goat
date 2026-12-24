@@ -15,6 +15,7 @@ import (
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 )
 
 func TestAnthropicToolRoundTripKeepsHistoryAppendOnly(t *testing.T) {
@@ -422,7 +423,7 @@ func TestAnthropicTurnCompactedBetweenToolRoundsSendsTheResultsAsText(t *testing
 		model:           provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"},
 		reasoningEffort: provider.EffortHigh,
 		providers:       map[string]provider.Provider{provider.Anthropic: fake.Provider(true)},
-		approver:        &bashApprover{},
+		approver:        &ui.Approver{},
 	}
 
 	if err := runPrompt(context.Background(), cfg, "look around"); err != nil {
