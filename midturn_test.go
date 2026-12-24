@@ -19,35 +19,30 @@ import (
 )
 
 func TestQueueRunsAgentsAndReadOnlyCommandsAtMainsPause(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	testutil.WithColor(t, true)
 
 	// Outside main's turn nothing is taken for a pause.
-	typeQueueKeys("/ps\r")
+	typeForTest("/ps\r")
 	if _, ok := takeMidTurnCommand(); ok {
 		t.Fatal("a command was taken outside main's turn")
 	}
-	turnQueue.items = nil
-	for len(lineQueued) > 0 {
-		<-lineQueued
-	}
+	resetQueueForTest(t)
 
 	end := beginMidTurn()
-	typeQueueKeys("steer this\r")
+	typeForTest("steer this\r")
 	<-lineQueued
-	typeQueueKeys("/agents log a1\r")
+	typeForTest("/agents log a1\r")
 	if len(lineQueued) != 1 {
 		t.Fatal("a queued command should wake main")
 	}
-	typeQueueKeys("/model x\r")
-	typeQueueKeys("help\r") // a bare word stays text for the model
-	typeQueueKeys("/TASKS stop a1\r")
-	queueKey("\x07")
+	typeForTest("/model x\r")
+	typeForTest("help\r") // a bare word stays text for the model
+	typeForTest("/TASKS stop a1\r")
+	typeForTest("\x07") // Ctrl-G
 
-	turnQueue.capturing = true
-	turnQueue.footer = []string{"model", "effort medium"}
-	lines, _, _ := turnFrameLines(100, 30)
-	screen := style.StripANSI(strings.Join(lines, "\n"))
+	setTurnFooter([]string{"model", "effort medium"})
+	screen := turnFrameForTest(100, 30)
 	if !strings.Contains(screen, "/agents +2 waiting for a pause") {
 		t.Errorf("the footer should name the commands waiting for a pause:\n%s", screen)
 	}
@@ -66,7 +61,7 @@ func TestQueueRunsAgentsAndReadOnlyCommandsAtMainsPause(t *testing.T) {
 	if got := strings.Join(taken, "|"); got != "/agents|/agents log a1|/TASKS stop a1" {
 		t.Fatalf("taken for the pause: %q", got)
 	}
-	if got := strings.Join(turnQueue.items, "|"); got != "steer this|/model x|help" {
+	if got := strings.Join(queuedForTest(), "|"); got != "steer this|/model x|help" {
 		t.Fatalf("the rest stays queued in order: %q", got)
 	}
 	end()
@@ -90,7 +85,7 @@ func midTurnSetup(t *testing.T, scripts map[string][]string, held ...string) (*c
 func midTurnSetupWith(t *testing.T, limits subagent.Config, scripts map[string][]string, held ...string) (*config, *agentHost, *routedAnthropic, map[string]chan struct{}) {
 	t.Helper()
 	testutil.WithColor(t, true)
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	fake := newRoutedAnthropic(t, scripts)
 	holds := map[string]chan struct{}{}
 	for _, key := range held {
@@ -143,23 +138,16 @@ func TestFollowRunsMidTurnCommandsWithoutWaitingForTheAgent(t *testing.T) {
 		result := runPromptAsync(context.Background(), cfg, "[[main]] ask the kid")
 		testutil.WaitFor(t, "the kid's request", func() bool { return len(fake.requests("[[kid]]")) == 1 })
 		a := agentByID(t, h, "a1")
-		typeQueueKeys("/agents log a1\r")
-		typeQueueKeys("/model nope\r")
-		typeQueueKeys("/ps\r")
+		typeForTest("/agents log a1\r")
+		typeForTest("/model nope\r")
+		typeForTest("/ps\r")
 		testutil.WaitFor(t, "both commands", func() bool { return midTurnRuns.Load() == before+2 })
 		if !a.State().Busy() || len(fake.requests("[[main]]")) != 1 {
 			t.Errorf("the commands should run while main follows the running agent: %s, %d main requests", a.State(), len(fake.requests("[[main]]")))
 		}
-		turnQueue.mu.Lock()
-		turnQueue.capturing = true
-		turnQueue.mu.Unlock()
-		lines, _ := queuedInputLines(100)
-		if !strings.Contains(style.StripANSI(strings.Join(lines, "\n")), "/model nope · runs after the turn") {
-			t.Errorf("the command that waits should say so: %q", lines)
+		if frame := turnFrameForTest(100, 20); !strings.Contains(frame, "/model nope · runs after the turn") {
+			t.Errorf("the command that waits should say so: %q", frame)
 		}
-		turnQueue.mu.Lock()
-		turnQueue.capturing = false
-		turnQueue.mu.Unlock()
 		close(holds["[[kid]]"])
 		err = <-result
 	})
@@ -205,8 +193,8 @@ func TestGroupFollowRunsMidTurnCommandsWithoutWaitingForTheAgents(t *testing.T) 
 			return len(fake.requests("[[c1]]")) == 1 && len(fake.requests("[[c2]]")) == 1
 		})
 		a1, a2 := agentByID(t, h, "a1"), agentByID(t, h, "a2")
-		typeQueueKeys("/agents log a2\r")
-		typeQueueKeys("/ps\r")
+		typeForTest("/agents log a2\r")
+		typeForTest("/ps\r")
 		testutil.WaitFor(t, "both commands", func() bool { return midTurnRuns.Load() == before+2 })
 		if !a1.State().Busy() || !a2.State().Busy() {
 			t.Errorf("the commands should run while the group runs: %s %s", a1.State(), a2.State())
@@ -245,7 +233,7 @@ func TestWaitToolRunsMidTurnCommands(t *testing.T) {
 		result := runPromptAsync(context.Background(), cfg, "[[main]] wait for it")
 		testutil.WaitFor(t, "main's wait", func() bool { return len(fake.requests("[[main]]")) == 2 && len(fake.requests("[[bg]]")) == 1 })
 		a := agentByID(t, h, "a1")
-		typeQueueKeys("/ps\r")
+		typeForTest("/ps\r")
 		testutil.WaitFor(t, "the command", func() bool { return midTurnRuns.Load() == before+1 })
 		if !a.State().Busy() {
 			t.Errorf("the command should run while main waits: %s", a.State())
@@ -261,23 +249,28 @@ func TestWaitToolRunsMidTurnCommands(t *testing.T) {
 	}
 }
 
+// captureTypedKeys captures keys as a running turn does and returns where to type them.
+func captureTypedKeys(t *testing.T, cfg *config) *io.PipeWriter {
+	t.Helper()
+	typed, keys := io.Pipe()
+	t.Cleanup(func() { keys.Close() })
+	cfg.input = newLineReader(typed)
+	startKeyCapture(context.Background(), cfg.input)
+	t.Cleanup(stopKeyCapture)
+	return keys
+}
+
 // attachMidTurn starts main's turn under a key capture fed by the returned writer,
 // waits until main follows a1, queues a line and a draft for main, then /agents a1,
 // and waits until the attach view is open with them held.
 func attachMidTurn(t *testing.T, ctx context.Context, cfg *config, h *agentHost, fake *routedAnthropic) (<-chan error, *io.PipeWriter, *subagent.Agent) {
 	t.Helper()
-	input, keys := keyPipe(t)
-	cfg.input = input
-	startKeyCapture(context.Background(), input)
-	t.Cleanup(stopKeyCapture)
+	keys := captureTypedKeys(t, cfg)
 	result := runPromptAsync(ctx, cfg, "[[main]] ask the kid")
 	testutil.WaitFor(t, "the kid's request", func() bool { return len(fake.requests("[[kid]]")) == 1 })
 	a := agentByID(t, h, "a1")
-	turnQueue.mu.Lock()
-	turnQueue.items = append(turnQueue.items, "note for main", "/agents a1")
-	turnQueue.editor.setText("half")
-	turnQueue.mu.Unlock()
-	nudgeLineQueued()
+	setDraftForTest("half")
+	queueForTest("note for main", "/agents a1")
 	testutil.WaitFor(t, "the attach view", func() bool { return h.m.Attached() == "a1" && queueEditorEmpty() })
 	return result, keys, a
 }
@@ -377,10 +370,8 @@ func TestCtrlCInMidTurnAttachLeavesTheTurnRunning(t *testing.T) {
 		if !a.State().Busy() {
 			t.Errorf("the agent should keep running: %s", a.State())
 		}
-		turnQueue.mu.Lock()
-		editor = turnQueue.editorText()
-		turnQueue.editor.setText("")
-		turnQueue.mu.Unlock()
+		editor = draftForTest()
+		setDraftForTest("")
 		// Commands still run at main's pauses after the view closed.
 		io.WriteString(keys, "/ps\r")
 		testutil.WaitFor(t, "a command after the view closed", func() bool { return midTurnRuns.Load() == before+2 })
@@ -455,7 +446,7 @@ func TestMidTurnPlanAppliesToMainsNextToolCall(t *testing.T) {
 	})
 	before := midTurnRuns.Load()
 	// Typed before the turn's first pause, after its first tool call.
-	typeQueueKeys("/plan\r")
+	typeForTest("/plan\r")
 	var err error
 	captureTerminal(t, func() { err = runPrompt(context.Background(), cfg, "[[main]] make a file") })
 	if err != nil {
@@ -471,8 +462,8 @@ func TestMidTurnPlanAppliesToMainsNextToolCall(t *testing.T) {
 	if _, statErr := os.Stat("made.txt"); statErr == nil {
 		t.Fatal("the file was written in plan mode")
 	}
-	if len(turnQueue.items) != 0 {
-		t.Fatalf("nothing should be left queued: %q", turnQueue.items)
+	if left := queuedForTest(); len(left) != 0 {
+		t.Fatalf("nothing should be left queued: %q", left)
 	}
 }
 
@@ -488,7 +479,7 @@ func TestMidTurnPlanOffVerifiesTheTurnsChanges(t *testing.T) {
 		},
 	})
 	cfg.planMode = true
-	typeQueueKeys("/plan off\r")
+	typeForTest("/plan off\r")
 	var err error
 	captureTerminal(t, func() { err = runPrompt(context.Background(), cfg, "[[main]] make a file") })
 	if err != nil {
@@ -511,7 +502,7 @@ func TestMidTurnPlanOnPutsOffTheVerify(t *testing.T) {
 			testutil.NewSSE("m2").Text("Main done.").Stop("end_turn", ""),
 		},
 	})
-	typeQueueKeys("/plan on\r")
+	typeForTest("/plan on\r")
 	var err error
 	captureTerminal(t, func() { err = runPrompt(context.Background(), cfg, "[[main]] make a file") })
 	if err != nil {

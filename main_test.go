@@ -19,16 +19,6 @@ import (
 	"github.com/openai/openai-go/v3/shared"
 )
 
-// chdirForTest makes dir the working directory for the rest of the test, with no
-// conversation going on in it.
-func chdirForTest(t *testing.T, dir string) {
-	t.Helper()
-	testutil.Chdir(t, dir)
-	previous := history.ActiveConversationID
-	history.ActiveConversationID = ""
-	t.Cleanup(func() { history.ActiveConversationID = previous })
-}
-
 func TestSendPromptStreamContinuesThroughToolCallRounds(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)

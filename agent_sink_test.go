@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"strings"
@@ -41,27 +40,6 @@ func (s *recordingSink) ToolResult(c provider.ToolCall, _ string, err error, _ t
 func (s *recordingSink) User(text string)    { s.add("user:" + text) }
 func (s *recordingSink) Notice(text string)  { s.add("notice:" + text) }
 func (s *recordingSink) Status(label string) { s.add("status:" + label) }
-
-// captureTerminal returns every byte fn writes to stdout, stderr or activityOut.
-func captureTerminal(t *testing.T, fn func()) string {
-	t.Helper()
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout, stderr, activity := os.Stdout, os.Stderr, activityOut
-	os.Stdout, os.Stderr, activityOut = writer, writer, writer
-	done := make(chan string)
-	go func() {
-		data, _ := io.ReadAll(reader)
-		done <- string(data)
-	}()
-	defer func() { os.Stdout, os.Stderr, activityOut = stdout, stderr, activity }()
-	fn()
-	os.Stdout, os.Stderr, activityOut = stdout, stderr, activity
-	writer.Close()
-	return <-done
-}
 
 func TestSinkTurnWritesNothingToTheTerminal(t *testing.T) {
 	chdirForTest(t, t.TempDir())

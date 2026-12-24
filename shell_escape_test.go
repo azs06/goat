@@ -154,7 +154,7 @@ func TestShellOutputIsNotSentTwiceAfterAStoppedReply(t *testing.T) {
 }
 
 func TestShellEscapeRunsOnlyItsFirstLine(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	testutil.WithColor(t, false)
 	cfg.interactive = true

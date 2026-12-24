@@ -177,8 +177,8 @@ type promptEditor struct {
 
 // imageAttacher attaches images at the prompt; see promptEditor.images.
 type imageAttacher interface {
-	pasteClipboard() (label string, err error)
-	attachPasted(text string) (label string, ok bool)
+	PasteClipboard() (label string, err error)
+	AttachPasted(text string) (label string, ok bool)
 }
 
 // insertImageLabel puts an image's label at the cursor, apart from the words around it.
@@ -349,7 +349,7 @@ func (e *promptEditor) handleKey(key string) (done bool, err error) {
 	case pasteEnd:
 		e.pasting = false
 		if e.images != nil && e.pasteFrom < e.pos && e.pos <= len(e.buf) {
-			if label, ok := e.images.attachPasted(string(e.buf[e.pasteFrom:e.pos])); ok {
+			if label, ok := e.images.AttachPasted(string(e.buf[e.pasteFrom:e.pos])); ok {
 				e.deleteRange(e.pasteFrom, e.pos)
 				e.insertImageLabel(label)
 			}
@@ -467,7 +467,7 @@ func (e *promptEditor) handleKey(key string) (done bool, err error) {
 		return true, errOpenAgents
 	case "\x16", "\x1bv": // Ctrl-V, Alt-V: attach the clipboard's image
 		if e.images != nil {
-			if label, err := e.images.pasteClipboard(); err != nil {
+			if label, err := e.images.PasteClipboard(); err != nil {
 				e.notice = err.Error()
 			} else {
 				e.insertImageLabel(label)

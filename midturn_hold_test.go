@@ -83,20 +83,14 @@ func TestMidTurnDismissFinishedKeepsAGroupMembersReport(t *testing.T) {
 
 	var err error
 	out := captureTerminal(t, func() {
-		input, keys := keyPipe(t)
-		cfg.input = input
-		startKeyCapture(context.Background(), input)
-		t.Cleanup(stopKeyCapture)
+		keys := captureTypedKeys(t, cfg)
 		result := runPromptAsync(context.Background(), cfg, "[[main]] ask both")
 		testutil.WaitFor(t, "both requests", func() bool {
 			return len(fake.requests("[[c1]]")) == 1 && len(fake.requests("[[c2]]")) == 1
 		})
 		a2 := agentByID(t, h, "a2")
 		// Main pauses in the attach view to a1 while a2 finishes.
-		turnQueue.mu.Lock()
-		turnQueue.items = append(turnQueue.items, "/agents a1")
-		turnQueue.mu.Unlock()
-		nudgeLineQueued()
+		queueForTest("/agents a1")
 		testutil.WaitFor(t, "the attach view", func() bool { return h.m.Attached() == "a1" })
 		close(holds["[[c2]]"])
 		testutil.WaitFor(t, "a2's report", func() bool { return a2.State() == subagent.Idle && a2.Report() == "report two" })
@@ -212,18 +206,12 @@ func TestGroupMemberWaitsForSlotsTheUsersTurnsHold(t *testing.T) {
 
 	var err error
 	captureTerminal(t, func() {
-		input, keys := keyPipe(t)
-		cfg.input = input
-		startKeyCapture(context.Background(), input)
-		t.Cleanup(stopKeyCapture)
+		keys := captureTypedKeys(t, cfg)
 		result := runPromptAsync(context.Background(), cfg, "[[main]] ask three")
 		testutil.WaitFor(t, "two requests", func() bool {
 			return len(fake.requests("[[c1]]")) == 1 && len(fake.requests("[[c2]]")) == 1
 		})
-		turnQueue.mu.Lock()
-		turnQueue.items = append(turnQueue.items, "/agents a1")
-		turnQueue.mu.Unlock()
-		nudgeLineQueued()
+		queueForTest("/agents a1")
 		testutil.WaitFor(t, "the attach view", func() bool { return h.m.Attached() == "a1" })
 		a1, a2 := agentByID(t, h, "a1"), agentByID(t, h, "a2")
 		finishKid(t, a1, holds["[[c1]]"], "report one")

@@ -486,6 +486,9 @@ type keyCapture struct {
 // activeKeyCapture is the capture of the turn that is running, if any.
 var activeKeyCapture *keyCapture
 
+// capturingKeys reports whether a turn's keys are being captured.
+func capturingKeys() bool { return currentKeyCapture() != nil }
+
 func currentKeyCapture() *keyCapture {
 	uiMu.Lock()
 	defer uiMu.Unlock()

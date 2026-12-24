@@ -227,7 +227,18 @@ func TestArgumentCompletions(t *testing.T) {
 	if got := commandCompletions("/model claude-s"); len(got) != 1 || got[0].display != "claude-sonnet-5-5" {
 		t.Fatalf("model completions: %+v", got)
 	}
+}
 
+func TestPromptEditorCompletesArguments(t *testing.T) {
+	testutil.Set(t, &argumentCompletions, func(command, partial string) []completion {
+		var levels []completion
+		for _, level := range []string{"low", "medium", "high"} {
+			if command == "effort" && strings.HasPrefix(level, partial) {
+				levels = append(levels, completion{display: level, text: "/effort " + level, argument: true})
+			}
+		}
+		return levels
+	})
 	// Enter on a highlighted value runs the command with it; with nothing typed after
 	// the space it runs the bare command, which opens the picker.
 	e := &promptEditor{}

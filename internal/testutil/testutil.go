@@ -46,25 +46,60 @@ func Main(m *testing.M) {
 	os.Exit(code)
 }
 
-// CaptureStdout returns what fn prints to stdout.
-func CaptureStdout(t *testing.T, fn func()) string {
+// CaptureStdout returns what fn prints to stdout, and to the writers in also.
+func CaptureStdout(t *testing.T, fn func(), also ...*io.Writer) string {
+	t.Helper()
+	return capture(t, fn, []**os.File{&os.Stdout}, also)
+}
+
+// CaptureTerminal returns every byte fn writes to stdout, stderr or the writers in also.
+func CaptureTerminal(t *testing.T, fn func(), also ...*io.Writer) string {
+	t.Helper()
+	return capture(t, fn, []**os.File{&os.Stdout, &os.Stderr}, also)
+}
+
+// capture points files and writers at a pipe while fn runs and returns what came
+// through it.
+func capture(t *testing.T, fn func(), files []**os.File, writers []*io.Writer) string {
 	t.Helper()
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := os.Stdout
-	os.Stdout = writer
+	var restores []func()
+	for _, file := range files {
+		original := *file
+		*file = writer
+		restores = append(restores, func() { *file = original })
+	}
+	for _, w := range writers {
+		original := *w
+		*w = writer
+		restores = append(restores, func() { *w = original })
+	}
+	restore := func() {
+		for _, r := range restores {
+			r()
+		}
+	}
+	defer restore()
 	done := make(chan string)
 	go func() {
 		data, _ := io.ReadAll(reader)
 		done <- string(data)
 	}()
-	defer func() { os.Stdout = original }()
 	fn()
+	restore()
 	writer.Close()
-	os.Stdout = original
 	return <-done
+}
+
+// Set gives the variable p points to a value for the rest of the test.
+func Set[T any](t *testing.T, p *T, value T) {
+	t.Helper()
+	previous := *p
+	*p = value
+	t.Cleanup(func() { *p = previous })
 }
 
 // WithColor turns styling on or off for the rest of the test.

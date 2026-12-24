@@ -12,40 +12,13 @@ import (
 	"github.com/azs06/goat/internal/testutil"
 )
 
-func resetTurnQueue(t *testing.T) {
-	t.Helper()
-	reset := func() {
-		turnQueue.mu.Lock()
-		turnQueue.items = nil
-		turnQueue.editor = promptEditor{}
-		turnQueue.capturing = false
-		turnQueue.footer = nil
-		turnQueue.openAgents = false
-		turnQueue.emptyHint = ""
-		turnQueue.midTurn = false
-		turnQueue.status = ""
-		turnQueue.mu.Unlock()
-		for len(lineQueued) > 0 {
-			<-lineQueued
-		}
-	}
-	reset()
-	t.Cleanup(reset)
-}
-
-func typeQueueKeys(text string) {
-	for _, r := range text {
-		queueKey(string(r))
-	}
-}
-
 func TestQueueKeysQueueLinesAndUpTakesTheLastBack(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 
-	typeQueueKeys("fix the tests\r")
-	typeQueueKeys("  \r") // blank lines are not queued
-	typeQueueKeys("/compact\r")
-	typeQueueKeys("then the readme\r")
+	typeForTest("fix the tests\r")
+	typeForTest("  \r") // blank lines are not queued
+	typeForTest("/compact\r")
+	typeForTest("then the readme\r")
 	if got := strings.Join(turnQueue.items, "|"); got != "fix the tests|/compact|then the readme" {
 		t.Fatalf("unexpected queue %q", got)
 	}
@@ -66,7 +39,7 @@ func TestQueueKeysQueueLinesAndUpTakesTheLastBack(t *testing.T) {
 }
 
 func TestQueuedInputOrder(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	turnQueue.items = []string{"one", "two", "/compact", "three"}
 
 	if text := takeQueuedText(); text != "one\ntwo" {
@@ -97,7 +70,7 @@ func TestQueuedInputOrder(t *testing.T) {
 }
 
 func TestInterruptReturnsTheQueueToThePrompt(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	turnQueue.items = []string{"one", "/compact"}
 	input := newLineReader(strings.NewReader(""))
 	input.partial = "half typed"
@@ -111,7 +84,7 @@ func TestInterruptReturnsTheQueueToThePrompt(t *testing.T) {
 }
 
 func TestKeyCaptureCarriesTheUnsentLine(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	input := newLineReader(strings.NewReader("queued\runsent"))
 	input.partial = "from before: "
 
@@ -129,7 +102,7 @@ func TestKeyCaptureCarriesTheUnsentLine(t *testing.T) {
 }
 
 func TestQueuedInputLines(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	testutil.WithColor(t, true)
 
 	if lines, _ := queuedInputLines(80); lines != nil {
@@ -199,18 +172,18 @@ func TestQueuedTextSteersTheNextToolRound(t *testing.T) {
 }
 
 func TestQueuedPasteStaysOneMessage(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	queueKey(pasteStart)
-	typeQueueKeys("line one\rline two")
+	typeForTest("line one\rline two")
 	queueKey(pasteEnd)
-	typeQueueKeys("\r")
+	typeForTest("\r")
 	if len(turnQueue.items) != 1 || turnQueue.items[0] != "line one\nline two" {
 		t.Fatalf("expected the paste queued as one message, got %q", turnQueue.items)
 	}
 }
 
 func TestTurnFrameLinesFrameTheInputLikeThePrompt(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	testutil.WithColor(t, true)
 	if lines, _, _ := turnFrameLines(80, 20); lines != nil {
 		t.Fatalf("expected nothing while keys are not captured, got %q", lines)
@@ -251,7 +224,7 @@ func TestTurnFrameLinesFrameTheInputLikeThePrompt(t *testing.T) {
 }
 
 func TestTurnFrameLinesFitTheScreenWithALongQueue(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	testutil.WithColor(t, true)
 	turnQueue.capturing = true
 	setTurnFooter([]string{"FOOTER"})

@@ -204,14 +204,14 @@ type fakeAttacher struct {
 	pasted   []string
 }
 
-func (f *fakeAttacher) pasteClipboard() (string, error) {
+func (f *fakeAttacher) PasteClipboard() (string, error) {
 	if f.pasteErr != nil {
 		return "", f.pasteErr
 	}
 	return "[image 1]", nil
 }
 
-func (f *fakeAttacher) attachPasted(text string) (string, bool) {
+func (f *fakeAttacher) AttachPasted(text string) (string, bool) {
 	f.pasted = append(f.pasted, text)
 	if strings.HasSuffix(text, ".png") {
 		return "[image 2]", true
@@ -518,7 +518,7 @@ func TestPasteCommandAttachesForTheNextMessage(t *testing.T) {
 	if images := takePromptImages(cfg, "what is this?"); len(images) != 1 {
 		t.Errorf("got %v", images)
 	}
-	if label, err := (sessionImages{cfg}).pasteClipboard(); err != nil || label != "[image 2]" || cfg.promptImages[0].always {
+	if label, err := (sessionImages{cfg}).PasteClipboard(); err != nil || label != "[image 2]" || cfg.promptImages[0].always {
 		t.Errorf("Ctrl-V: %q %v", label, err)
 	}
 }

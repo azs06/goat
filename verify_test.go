@@ -265,18 +265,6 @@ func TestVerifyRunsTheRealCommandAfterAChange(t *testing.T) {
 	}
 }
 
-// captureActivity is testutil.CaptureStdout that also captures tool calls and verify runs, which
-// go to activityOut.
-func captureActivity(t *testing.T, fn func()) string {
-	t.Helper()
-	return testutil.CaptureStdout(t, func() {
-		saved := activityOut
-		activityOut = os.Stdout
-		defer func() { activityOut = saved }()
-		fn()
-	})
-}
-
 func mustHistory(t *testing.T) []history.Entry {
 	t.Helper()
 	entries, err := history.Load()

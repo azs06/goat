@@ -61,10 +61,10 @@ func TestAttachApprovalWaitsWhileTextIsTyped(t *testing.T) {
 	lines := &scriptedLines{t: t, lines: []string{"y\n"}}
 	cfg.input = newLineReader(lines)
 	// Asking resumes the capture, which then reads the script's end.
-	setActiveKeyCapture(&keyCapture{input: cfg.input, parent: context.Background()})
+	captureKeysForTest(t, cfg.input)
 	answered := make(chan error, 1)
 	attachForTest(t, context.Background(), h, cfg, a, func() {
-		typeQueueKeys("now al")
+		typeForTest("now al")
 		go func() {
 			answered <- h.m.Broker.Request(context.Background(), &subagent.ApprovalRequest{AgentID: a.ID, Label: a.Label, Command: "make test"})
 		}()
@@ -72,7 +72,7 @@ func TestAttachApprovalWaitsWhileTextIsTyped(t *testing.T) {
 		if lines.reads.Load() != 0 || h.m.Broker.Len() != 1 {
 			t.Errorf("the approval was asked while text was typed")
 		}
-		typeQueueKeys(strings.Repeat("\x7f", len("now al")))
+		typeForTest(strings.Repeat("\x7f", len("now al")))
 		select {
 		case err := <-answered:
 			if err != nil {
@@ -81,8 +81,7 @@ func TestAttachApprovalWaitsWhileTextIsTyped(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Error("the approval was not asked once the line was emptied")
 		}
-		enqueue("/back")
-		nudgeLineQueued()
+		queueForTest("/back")
 	})
 }
 

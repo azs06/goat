@@ -18,11 +18,7 @@ func attachForTest(t *testing.T, ctx context.Context, h *agentHost, cfg *config,
 	done := make(chan error, 1)
 	captureTerminal(t, func() {
 		go func() { done <- h.attach(ctx, cfg, a) }()
-		testutil.WaitFor(t, "the attach view", func() bool {
-			turnQueue.mu.Lock()
-			defer turnQueue.mu.Unlock()
-			return turnQueue.emptyHint != ""
-		})
+		testutil.WaitFor(t, "the attach view", func() bool { return queueHintForTest() != "" })
 		during()
 		if err := <-done; err != nil {
 			t.Error(err)
@@ -34,29 +30,19 @@ func attachForTest(t *testing.T, ctx context.Context, h *agentHost, cfg *config,
 // typed in the view goes to the agent alone, and the draft comes back for main.
 func TestAttachSetsAsideTheDraftForMain(t *testing.T) {
 	runner, cfg, h, a := attachTestSetup(t)
-	turnQueue.mu.Lock()
-	turnQueue.editor.setText("draft for main")
-	turnQueue.mu.Unlock()
+	setDraftForTest("draft for main")
 	attachForTest(t, context.Background(), h, cfg, a, func() {
-		turnQueue.mu.Lock()
-		text := turnQueue.editorText()
-		turnQueue.mu.Unlock()
-		if text != "" {
+		if text := draftForTest(); text != "" {
 			t.Errorf("the attach view's input holds main's draft: %q", text)
 		}
-		enqueue("hello")
-		nudgeLineQueued()
+		queueForTest("hello")
 		testutil.WaitFor(t, "the message", func() bool { return len(runner.seen()) == 2 })
-		enqueue("/back")
-		nudgeLineQueued()
+		queueForTest("/back")
 	})
 	if seen := runner.seen(); len(seen) != 2 || seen[1] != "hello" {
 		t.Fatalf("the agent should get only what was typed in the view: %q", seen)
 	}
-	turnQueue.mu.Lock()
-	text := turnQueue.editorText()
-	turnQueue.mu.Unlock()
-	if text != "draft for main" {
+	if text := draftForTest(); text != "draft for main" {
 		t.Fatalf("the draft should come back for main: %q", text)
 	}
 }
@@ -74,10 +60,7 @@ func TestCtrlCOutOfAttachKeepsMainsLinesInThePrompt(t *testing.T) {
 	if text, ok := nextQueuedInput(); ok {
 		t.Fatalf("Ctrl-C should not leave the line queued to send: %q", text)
 	}
-	turnQueue.mu.Lock()
-	text := turnQueue.editorText()
-	turnQueue.mu.Unlock()
-	if text != "deploy it" {
+	if text := draftForTest(); text != "deploy it" {
 		t.Fatalf("the line should wait in the input: %q", text)
 	}
 }
@@ -85,10 +68,8 @@ func TestCtrlCOutOfAttachKeepsMainsLinesInThePrompt(t *testing.T) {
 // Lines queued for main before the attach view opened stay main's.
 func TestAttachLeavesLinesQueuedForMain(t *testing.T) {
 	testutil.WithColor(t, true)
-	resetTurnQueue(t)
-	saved := currentKeyCapture()
-	setActiveKeyCapture(&keyCapture{})
-	t.Cleanup(func() { setActiveKeyCapture(saved) })
+	resetQueueForTest(t)
+	captureKeysForTest(t, nil)
 	runner := &echoRunner{}
 	cfg, h := uiTestHost(t, runner.run)
 	a := spawnTest(t, h, "helper", "first")
@@ -98,14 +79,9 @@ func TestAttachLeavesLinesQueuedForMain(t *testing.T) {
 	done := make(chan error, 1)
 	captureTerminal(t, func() {
 		go func() { done <- h.attach(context.Background(), cfg, a) }()
-		testutil.WaitFor(t, "the attach view", func() bool {
-			turnQueue.mu.Lock()
-			defer turnQueue.mu.Unlock()
-			return len(turnQueue.items) == 0
-		})
+		testutil.WaitFor(t, "the attach view", func() bool { return len(queuedForTest()) == 0 })
 		time.Sleep(20 * time.Millisecond)
-		enqueue("/back")
-		nudgeLineQueued()
+		queueForTest("/back")
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
@@ -137,7 +113,7 @@ func waitChan(cond func() bool) <-chan struct{} {
 // would otherwise be typed into the next prompt and its newline would send the line.
 func TestIdlePromptDoesNotGiveWayInTheMiddleOfAPaste(t *testing.T) {
 	testutil.WithColor(t, true)
-	noCbreak(t)
+	editWithoutTerminalForTest(t)
 	input, keys := keyPipe(t)
 	changed := make(chan struct{}, 1)
 	var checks, fire, footers atomic.Int32
@@ -187,10 +163,8 @@ func TestIdlePromptDoesNotGiveWayInTheMiddleOfAPaste(t *testing.T) {
 
 func attachTestSetup(t *testing.T) (*echoRunner, *config, *agentHost, *subagent.Agent) {
 	testutil.WithColor(t, true)
-	resetTurnQueue(t)
-	saved := currentKeyCapture()
-	setActiveKeyCapture(&keyCapture{})
-	t.Cleanup(func() { setActiveKeyCapture(saved) })
+	resetQueueForTest(t)
+	captureKeysForTest(t, nil)
 	runner := &echoRunner{}
 	cfg, h := uiTestHost(t, runner.run)
 	a := spawnTest(t, h, "helper", "first")

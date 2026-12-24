@@ -121,13 +121,14 @@ func imagesStatusText(model provider.Model) string {
 // sessionImages attaches images at the prompt editor to the session's next message.
 type sessionImages struct{ cfg *config }
 
-func (s sessionImages) pasteClipboard() (string, error) {
+// PasteClipboard attaches the image on the clipboard.
+func (s sessionImages) PasteClipboard() (string, error) {
 	return pasteClipboardImage(s.cfg, false)
 }
 
-// attachPasted attaches a pasted image path. A path that cannot be attached, as when
+// AttachPasted attaches a pasted image path. A path that cannot be attached, as when
 // the model cannot see images, stays the text that was pasted.
-func (s sessionImages) attachPasted(text string) (string, bool) {
+func (s sessionImages) AttachPasted(text string) (string, bool) {
 	data, ok := pastedImagePath(text)
 	if !ok {
 		return "", false

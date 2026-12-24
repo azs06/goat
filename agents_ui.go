@@ -501,7 +501,7 @@ func (h *agentHost) attach(ctx context.Context, cfg *config, a *subagent.Agent) 
 // attachOnce is the attach view of one agent. It returns the id of the agent to switch
 // to, or "" when the user went back to main.
 func (h *agentHost) attachOnce(ctx context.Context, cfg *config, a *subagent.Agent) (string, error) {
-	if currentKeyCapture() == nil || !style.Enabled() {
+	if !capturingKeys() || !style.Enabled() {
 		return h.attachPlain(ctx, cfg, a)
 	}
 	stopSpinner()

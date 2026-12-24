@@ -98,15 +98,11 @@ func TestAgentsFooterPartCountsWithoutGit(t *testing.T) {
 }
 
 func TestTurnFrameShowsTheLiveAgentsBadge(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	testutil.WithColor(t, true)
 	_, h := uiTestHost(t, blockingRunner(false))
-	turnQueue.capturing = true
 	setTurnFooter([]string{"anthropic:claude-opus-5-5", "effort high"})
-	frame := func() string {
-		lines, _, _ := turnFrameLines(120, 20)
-		return style.StripANSI(strings.Join(lines, "\n"))
-	}
+	frame := func() string { return turnFrameForTest(120, 20) }
 	if strings.Contains(frame(), "/agents") {
 		t.Fatalf("no badge without agents:\n%s", frame())
 	}
@@ -462,10 +458,10 @@ func TestCtrlGOpensTheAgentsPicker(t *testing.T) {
 	}
 
 	// During a turn it leaves a marker: /agents runs first once the turn is over.
-	resetTurnQueue(t)
-	typeQueueKeys("later\r")
+	resetQueueForTest(t)
+	typeForTest("later\r")
 	queueKey("\x07")
-	typeQueueKeys("typing")
+	typeForTest("typing")
 	if len(lineQueued) == 0 {
 		t.Error("Ctrl-G should wake the attach view")
 	}
@@ -490,8 +486,8 @@ func TestCtrlGOpensTheAgentsPicker(t *testing.T) {
 }
 
 func TestQueuedLinesGoBackToTheEditorOnDetach(t *testing.T) {
-	resetTurnQueue(t)
-	typeQueueKeys("one\rtwo\rthr")
+	resetQueueForTest(t)
+	typeForTest("one\rtwo\rthr")
 	if line, ok := takeQueuedLine(); !ok || line != "one" {
 		t.Fatalf("got %q", line)
 	}
@@ -528,16 +524,9 @@ type editResult struct {
 	err  error
 }
 
-func noCbreak(t *testing.T) {
-	t.Helper()
-	previous := enterCbreak
-	enterCbreak = func() (func(), error) { return func() {}, nil }
-	t.Cleanup(func() { enterCbreak = previous })
-}
-
 func TestEditPromptGivesWayToAgentEventsAndKeepsTheText(t *testing.T) {
 	testutil.WithColor(t, true)
-	noCbreak(t)
+	editWithoutTerminalForTest(t)
 	input, keys := keyPipe(t)
 	changed := make(chan struct{}, 1)
 	var checks atomic.Int32
@@ -584,7 +573,7 @@ func TestEditPromptGivesWayToAgentEventsAndKeepsTheText(t *testing.T) {
 
 func TestCtrlCAtTheIdlePromptClearsTheLine(t *testing.T) {
 	testutil.WithColor(t, true)
-	noCbreak(t)
+	editWithoutTerminalForTest(t)
 	input, keys := keyPipe(t)
 	var checks atomic.Int32
 	events := &promptEvents{interrupt: func(bool) bool { checks.Add(1); return false }}
@@ -620,9 +609,11 @@ func TestCtrlCAtTheIdlePromptClearsTheLine(t *testing.T) {
 
 func TestEditPromptWaitsForAnEmptyLineBeforeAnApproval(t *testing.T) {
 	testutil.WithColor(t, true)
-	noCbreak(t)
+	editWithoutTerminalForTest(t)
 	_, h := uiTestHost(t, blockingRunner(false))
-	input, keys := keyPipe(t)
+	typed, keys := io.Pipe()
+	defer keys.Close()
+	input := newLineReader(typed)
 	// A request waits in the broker for the whole test.
 	reqCtx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -639,16 +630,22 @@ func TestEditPromptWaitsForAnEmptyLineBeforeAnApproval(t *testing.T) {
 	}
 	// With text typed it waits until the line is empty again.
 	input.partial = "keep"
-	result := editInBackground(t, context.Background(), input, h.promptEvents(func() string { return "F" }))
+	result := make(chan error, 1)
+	go func() {
+		testutil.CaptureStdout(t, func() {
+			_, _, err := editPrompt(context.Background(), input, nil, "", 80, nil, h.promptEvents(func() string { return "F" }))
+			result <- err
+		})
+	}()
 	io.WriteString(keys, "!")
 	time.Sleep(50 * time.Millisecond)
 	select {
-	case r := <-result:
-		t.Fatalf("gave way with text typed: %v", r.err)
+	case err := <-result:
+		t.Fatalf("gave way with text typed: %v", err)
 	default:
 	}
 	io.WriteString(keys, "\x15") // Ctrl-U empties the line
-	if r := <-result; !errors.Is(r.err, errUIEvent) || input.partial != "" {
-		t.Fatalf("got %v, partial %q", r.err, input.partial)
+	if err := <-result; !errors.Is(err, errUIEvent) || input.partial != "" {
+		t.Fatalf("got %v, partial %q", err, input.partial)
 	}
 }

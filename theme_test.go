@@ -59,22 +59,8 @@ func TestGoatThemeNamesABuiltinTheme(t *testing.T) {
 	}
 }
 
-// isolateThemeSettings keeps a test's theme switches and config.json reads to itself.
-func isolateThemeSettings(t *testing.T) {
-	t.Helper()
-	t.Cleanup(settings.Reset())
-	previousInUse, previousFiles := themeInUse, themeFiles
-	themeInUse, themeFiles = "", nil
-	t.Cleanup(func() {
-		themeInUse, themeFiles = previousInUse, previousFiles
-		style.Use(style.Default())
-	})
-	t.Setenv("GOAT_THEME", "")
-	t.Setenv("GOAT_CODEMODE", "")
-}
-
 func TestThemeCommandSwitchesAndSaves(t *testing.T) {
-	isolateThemeSettings(t)
+	isolateThemeForTest(t)
 	configDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configDir)
 	configFile := filepath.Join(configDir, "goat", "config.json")
@@ -130,7 +116,7 @@ func TestThemeCommandSwitchesAndSaves(t *testing.T) {
 }
 
 func TestThemeFromTheShellIsNotSaved(t *testing.T) {
-	isolateThemeSettings(t)
+	isolateThemeForTest(t)
 	t.Setenv("GOAT_THEME", "default")
 	configDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configDir)
@@ -148,7 +134,7 @@ func TestThemeFromTheShellIsNotSaved(t *testing.T) {
 }
 
 func TestThemeOptionsMarkTheThemeInUse(t *testing.T) {
-	isolateThemeSettings(t)
+	isolateThemeForTest(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("GOAT_THEME", "one-dark")
 	applyTheme()
@@ -177,7 +163,7 @@ func TestProcessStaysPlainWithAColorTheme(t *testing.T) {
 }
 
 func TestThemeFileStaysOfferedAndBrokenOnesAreNotSaved(t *testing.T) {
-	isolateThemeSettings(t)
+	isolateThemeForTest(t)
 	configDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configDir)
 	file := filepath.Join(configDir, "goat", "theme.json")
@@ -215,7 +201,7 @@ func TestThemeFileStaysOfferedAndBrokenOnesAreNotSaved(t *testing.T) {
 }
 
 func TestThemeSavedAfterAFailedSave(t *testing.T) {
-	isolateThemeSettings(t)
+	isolateThemeForTest(t)
 	configDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configDir)
 	configFile := filepath.Join(configDir, "goat", "config.json")
@@ -238,7 +224,7 @@ func TestThemeSavedAfterAFailedSave(t *testing.T) {
 }
 
 func TestThemePickerFollowsWhatIsOnScreen(t *testing.T) {
-	isolateThemeSettings(t)
+	isolateThemeForTest(t)
 	configDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configDir)
 
@@ -285,7 +271,7 @@ func TestThemePickerFollowsWhatIsOnScreen(t *testing.T) {
 }
 
 func TestThemeFileUnderHomeIsSavedWithTilde(t *testing.T) {
-	isolateThemeSettings(t)
+	isolateThemeForTest(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)

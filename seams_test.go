@@ -114,7 +114,7 @@ func TestFooterParts(t *testing.T) {
 }
 
 func TestSpinnerDrawsTheQueuedInput(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	testutil.WithColor(t, true)
 	turnQueue.capturing = true
 	turnQueue.items = []string{"queued thing"}
@@ -153,7 +153,7 @@ func TestSpinnerDrawsTheQueuedInput(t *testing.T) {
 }
 
 func TestPrintAboveSpinnerKeepsTheBlockUnderTheText(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	testutil.WithColor(t, true)
 	turnQueue.capturing = true
 	setTurnFooter([]string{"FOOTER"})
@@ -237,7 +237,7 @@ func TestModelAndEffortChangesRestateTheBannerRow(t *testing.T) {
 }
 
 func TestSpinnerStatusLineFitsANarrowTerminal(t *testing.T) {
-	resetTurnQueue(t)
+	resetQueueForTest(t)
 	testutil.WithColor(t, true)
 	s := &spinner{label: "Running " + strings.Repeat("a", 60), started: time.Now()}
 	if line, _, _ := strings.Cut(style.StripANSI(s.render()), "\n"); style.VisibleWidth(strings.TrimPrefix(line, "\r\x1b[2K")) >= terminalWidth() {
