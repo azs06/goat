@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/testutil"
 )
@@ -61,10 +62,11 @@ func TestGoatThemeNamesABuiltinTheme(t *testing.T) {
 // isolateThemeSettings keeps a test's theme switches and config.json reads to itself.
 func isolateThemeSettings(t *testing.T) {
 	t.Helper()
-	previous, previousInUse, previousFiles := envSources, themeInUse, themeFiles
-	envSources, themeInUse, themeFiles = map[string]string{}, "", nil
+	t.Cleanup(settings.Reset())
+	previousInUse, previousFiles := themeInUse, themeFiles
+	themeInUse, themeFiles = "", nil
 	t.Cleanup(func() {
-		envSources, themeInUse, themeFiles = previous, previousInUse, previousFiles
+		themeInUse, themeFiles = previousInUse, previousFiles
 		style.Use(style.Default())
 	})
 	t.Setenv("GOAT_THEME", "")
@@ -95,7 +97,7 @@ func TestThemeCommandSwitchesAndSaves(t *testing.T) {
 	if info, _ := os.Stat(configFile); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("expected config.json to keep its permissions, got %v", info.Mode().Perm())
 	}
-	if _, err := applyConfig(data, "config.json"); err != nil {
+	if _, err := settings.LoadConfig(); err != nil {
 		t.Fatalf("the saved config.json does not load: %v", err)
 	}
 
@@ -244,8 +246,7 @@ func TestThemePickerFollowsWhatIsOnScreen(t *testing.T) {
 	// is chosen.
 	mine := filepath.Join(t.TempDir(), "mine.json")
 	os.WriteFile(mine, []byte(`{"styles": {"accent": "color: red"}}`), 0o600)
-	t.Setenv("GOAT_THEME", mine)
-	envSources["GOAT_THEME"] = "config.json"
+	settings.SetVariable("GOAT_THEME", mine, "config.json")
 	applyTheme()
 	if currentThemeSetting() != mine {
 		t.Fatalf("got %q", currentThemeSetting())
@@ -260,8 +261,8 @@ func TestThemePickerFollowsWhatIsOnScreen(t *testing.T) {
 	}
 
 	// With GOAT_THEME from the shell, what /theme switched to is still what is in use.
+	settings.Reset()
 	t.Setenv("GOAT_THEME", "default")
-	delete(envSources, "GOAT_THEME")
 	applyTheme()
 	testutil.CaptureStdout(t, func() {
 		if err := switchTheme("one-dark"); err != nil {

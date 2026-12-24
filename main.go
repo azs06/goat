@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/terminal"
 	"github.com/azs06/goat/internal/textfmt"
@@ -170,8 +171,8 @@ func startupModel(saved *savedSession, flag string) (provider.Model, string) {
 	if saved != nil && strings.TrimSpace(saved.Model) != "" {
 		candidates = append(candidates, candidate{"saved session", saved.Model})
 	}
-	if configStartup.model != "" {
-		candidates = append(candidates, candidate{"config.json", configStartup.model})
+	if settings.Startup.Model != "" {
+		candidates = append(candidates, candidate{"config.json", settings.Startup.Model})
 	}
 	if raw := strings.TrimSpace(os.Getenv("OPENAI_MODEL")); raw != "" {
 		candidates = append(candidates, candidate{"OPENAI_MODEL", "openai:" + strings.TrimPrefix(raw, "openai:")})
@@ -211,7 +212,7 @@ func startupEffort(saved *savedSession, flag string) provider.Effort {
 	if saved != nil {
 		candidates = append(candidates, struct{ source, value string }{"saved session", saved.Effort})
 	}
-	candidates = append(candidates, struct{ source, value string }{"config.json", configStartup.effort})
+	candidates = append(candidates, struct{ source, value string }{"config.json", settings.Startup.Effort})
 	candidates = append(candidates, struct{ source, value string }{"OPENAI_REASONING_EFFORT", os.Getenv("OPENAI_REASONING_EFFORT")})
 
 	for _, candidate := range candidates {
@@ -243,7 +244,7 @@ func loadConfig(opts cliOptions) *config {
 		autoCompactTokens = 0
 	}
 
-	cfg := &config{model: model, reasoningEffort: startupEffort(saved, opts.effort), autoCompactTokens: autoCompactTokens, planMode: opts.plan, codeMode: opts.codeMode || envFlag("GOAT_CODEMODE"), continueSaved: opts.continueSession}
+	cfg := &config{model: model, reasoningEffort: startupEffort(saved, opts.effort), autoCompactTokens: autoCompactTokens, planMode: opts.plan, codeMode: opts.codeMode || settings.EnvFlag("GOAT_CODEMODE"), continueSaved: opts.continueSession}
 	if opts.print && !opts.continueSession {
 		// runOneShot gives the run a conversation of its own; the saved one is left as it is.
 		activeConversationID = newConversationID()
@@ -357,11 +358,6 @@ func parseAutoCompactTokens(raw string) (int64, error) {
 		return 0, fmt.Errorf("expected a positive token count, got %q", raw)
 	}
 	return tokens, nil
-}
-
-func envFlag(name string) bool {
-	enabled, err := strconv.ParseBool(strings.TrimSpace(os.Getenv(name)))
-	return err == nil && enabled
 }
 
 // uiMu guards activeInputGuard and activeKeyCapture, which goroutines other than
@@ -697,7 +693,7 @@ func migrateLegacyState(oneShot bool) {
 		return
 	}
 	if len(result.Moved) > 0 {
-		message := fmt.Sprintf("Moved goat's files from %s to %s.", workspace.StateDirName, displayPath(result.Root))
+		message := fmt.Sprintf("Moved goat's files from %s to %s.", workspace.StateDirName, textfmt.DisplayPath(result.Root))
 		switch {
 		case !oneShot:
 			fmt.Println(formatNotice(message))
@@ -708,10 +704,10 @@ func migrateLegacyState(oneShot bool) {
 		}
 	}
 	if len(result.Clashed) > 0 {
-		warnf("%s still holds %s: %s already has files of those names, so they were left; remove them from %s once you no longer need them", workspace.StateDirName, strings.Join(result.Clashed, ", "), displayPath(result.Root), workspace.StateDirName)
+		warnf("%s still holds %s: %s already has files of those names, so they were left; remove them from %s once you no longer need them", workspace.StateDirName, strings.Join(result.Clashed, ", "), textfmt.DisplayPath(result.Root), workspace.StateDirName)
 	}
 	for _, name := range slices.Sorted(maps.Keys(result.Failed)) {
-		warnf("could not move %s/%s to %s: %v", workspace.StateDirName, name, displayPath(result.Root), result.Failed[name])
+		warnf("could not move %s/%s to %s: %v", workspace.StateDirName, name, textfmt.DisplayPath(result.Root), result.Failed[name])
 	}
 }
 
@@ -739,12 +735,11 @@ func printWelcome(cfg *config) {
 // printBanner shows the welcome box with the current model, effort, directory and branch.
 func printBanner(cfg *config) {
 	cwd, _ := os.Getwd()
-	home, _ := os.UserHomeDir()
 	git := ""
 	if state, ok := readGitState(); ok {
 		git = state.footerText()
 	}
-	fmt.Println(renderBanner(cfg.model.String(), string(cfg.reasoningEffort), textfmt.ShortenHome(cwd, home), git, terminalWidth()))
+	fmt.Println(renderBanner(cfg.model.String(), string(cfg.reasoningEffort), textfmt.DisplayPath(cwd), git, terminalWidth()))
 }
 
 // printModelLine restates the banner's model row after the model or effort changed, so
@@ -878,15 +873,8 @@ func keylessStartFails(keyless, print, stdinTerminal bool) bool {
 const exitConfirmWindow = 2 * time.Second
 
 func main() {
-	// Before the flags, so --model can name an entry's model. Entries also come before
-	// the global .env, so it treats their key variables as credentials. config.json's
-	// settings go into the environment before .env, which then cannot override them.
-	configEntries, envWarnings, entriesErr := loadConfigFile()
-	if entriesErr == nil {
-		var entryWarnings []string
-		entryWarnings, entriesErr = loadProviderEntries(configEntries)
-		envWarnings = append(envWarnings, entryWarnings...)
-	}
+	// Before the flags, so --model can name a model of the user's own providers.
+	envWarnings, entriesErr := settings.LoadConfig()
 	opts, err := parseCLI(os.Args[1:], os.Stdout)
 	if errors.Is(err, flag.ErrHelp) {
 		return
@@ -911,29 +899,19 @@ func main() {
 		log.Fatal(entriesErr)
 	}
 
-	// Keys from auth.json before the global .env, which is then not used for the
-	// providers auth.json supplies.
 	// File tools stay out of the config directory, which a workspace such as the home
 	// directory contains.
-	workspace.ProtectDir(goatConfigDir(), "goat's config directory, which holds the user's keys")
-	authWarnings, err := loadAuthFile()
+	workspace.ProtectDir(settings.Dir(), "goat's config directory, which holds the user's keys")
+	keyWarnings, err := settings.LoadKeys()
 	if err != nil {
 		log.Fatal(err)
 	}
-	envWarnings = append(envWarnings, authWarnings...)
-	// The files can hold any GOAT_ setting, so they load before the settings are read.
-	globalWarnings, err := loadGlobalEnv()
-	if err != nil {
-		log.Fatal(err)
-	}
-	envWarnings = append(envWarnings, globalWarnings...)
-	// Before the terminal is set up, so a password manager can prompt on it.
-	envWarnings = append(envWarnings, runKeyCommands()...)
+	envWarnings = append(envWarnings, keyWarnings...)
 	// Nor into goat's own state, once the global .env, which can set XDG_STATE_HOME, is in.
 	workspace.ProtectDir(workspace.StateHome(), "goat's state directory, with the history and undo snapshots")
 	// Read at package initialization, before the files loaded.
 	style.Detect()
-	reducedMotion = envFlag("GOAT_REDUCED_MOTION")
+	reducedMotion = settings.EnvFlag("GOAT_REDUCED_MOTION")
 	// Without a key, an interactive session still starts, so /login can add one.
 	keyless := len(provider.AvailableNames()) == 0
 	if keylessStartFails(keyless, opts.print, terminal.StdinIsTerminal()) {
@@ -941,7 +919,7 @@ func main() {
 		for _, warning := range envWarnings {
 			fmt.Fprintln(os.Stderr, "[warn] "+warning)
 		}
-		log.Fatal(noAPIKeyMessage())
+		log.Fatal(settings.NoKeyMessage())
 	}
 
 	provider.Warnf = warnf
@@ -949,7 +927,7 @@ func main() {
 	workspace.Warnf = workspaceWarnf
 	terminal.Warnf = warnf
 	applyTheme()
-	for _, warning := range append(envWarnings, endpointNotices()...) {
+	for _, warning := range append(envWarnings, settings.EndpointNotices()...) {
 		warnf("%s", warning)
 	}
 	// Before the session is read: an older goat kept it in the workspace.
@@ -959,7 +937,7 @@ func main() {
 	cfg.promptHistory = loadPromptHistory()
 	cfg.interactive = terminal.StdinIsTerminal()
 	cfg.approver = &bashApprover{input: cfg.input, interactive: cfg.interactive}
-	cfg.approver.autoApprove.Store(opts.autoApprove || envFlag("GOAT_AUTO_APPROVE_BASH"))
+	cfg.approver.autoApprove.Store(opts.autoApprove || settings.EnvFlag("GOAT_AUTO_APPROVE_BASH"))
 	cfg.approver.sessionAutoApprove.Store(cfg.approver.autoApprove.Load())
 	argumentCompletions = commandArgumentCompletions(cfg)
 	projectInstructions = projectInstructionsText

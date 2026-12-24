@@ -1,4 +1,4 @@
-package main
+package settings
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/terminal"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -45,13 +46,12 @@ func runKeyCommands() (warnings []string) {
 			}
 			key, err := runKeyCommand(command)
 			if err == nil {
-				err = os.Setenv(variable, key)
+				err = SetVariable(variable, key, commandVar)
 			}
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("%s %v", commandVar, err))
 				continue
 			}
-			envSources[variable] = commandVar
 			workspace.HideFromCommands(variable)
 			break
 		}
@@ -69,7 +69,7 @@ func runKeyCommands() (warnings []string) {
 			continue
 		}
 		provider.StoreKey(name, key, false)
-		authOrigins[name] = "key_command in " + displayPath(authPath())
+		authOrigins[name] = "key_command in " + textfmt.DisplayPath(AuthPath())
 	}
 	return warnings
 }

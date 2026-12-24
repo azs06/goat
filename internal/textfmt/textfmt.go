@@ -5,7 +5,6 @@ package textfmt
 import (
 	"fmt"
 	"math"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -87,21 +86,6 @@ func ShortError(err error) string {
 		message = line
 	}
 	return Truncate(message, 200)
-}
-
-// ShortenHome replaces the home directory prefix of path with "~".
-func ShortenHome(path, home string) string {
-	if home == "" || home == "/" {
-		return path
-	}
-	home = strings.TrimSuffix(home, string(filepath.Separator))
-	if path == home {
-		return "~"
-	}
-	if strings.HasPrefix(path, home+string(filepath.Separator)) {
-		return "~" + path[len(home):]
-	}
-	return path
 }
 
 // Elapsed renders a duration as "4s", "1m 12s" or "1h 3m".

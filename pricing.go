@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/settings"
 )
 
 // modelPrice is a model's price in US dollars per million tokens.
@@ -58,12 +58,7 @@ var userPrices struct {
 	prices map[string]modelPrice
 }
 
-func userPricesPath() string {
-	if dir := goatConfigDir(); dir != "" {
-		return filepath.Join(dir, "prices.json")
-	}
-	return ""
-}
+func userPricesPath() string { return settings.File("prices.json") }
 
 // priceFor returns the price of model, or false when it is unknown. Prices in the
 // user's prices.json win over the built-in ones; a dated model ID matches its base.

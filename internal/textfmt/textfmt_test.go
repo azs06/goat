@@ -59,7 +59,7 @@ func TestShortenHome(t *testing.T) {
 	}
 	for _, tc := range cases {
 		tc.path, tc.home, tc.want = filepath.FromSlash(tc.path), filepath.FromSlash(tc.home), filepath.FromSlash(tc.want)
-		if got := ShortenHome(tc.path, tc.home); got != tc.want {
+		if got := shortenHome(tc.path, tc.home); got != tc.want {
 			t.Errorf("shortenHome(%q, %q) = %q, want %q", tc.path, tc.home, got, tc.want)
 		}
 	}

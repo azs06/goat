@@ -943,10 +943,10 @@ func TestResumeIsRefusedInARunThatIsNotSaved(t *testing.T) {
 }
 
 func TestSwitchModelWithinOpenCodeGoCarriesOverBetweenAPIs(t *testing.T) {
-	configTest(t)
+	settingsTest(t)
 	chdirForTest(t, t.TempDir())
 	t.Setenv("OPENCODE_API_KEY", "oc-test")
-	loadAll(t)
+	loadSettings(t)
 	recordHistory(historyEntry{Type: "user", Content: "Refactor the parser."})
 
 	fake := &testutil.FakeProvider{ProviderName: provider.OpenCodeGo, Summary: "Goal: refactor the parser."}

@@ -11,7 +11,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
 )
 
 // themePath is the theme file goat uses: the one GOAT_THEME names, or theme.json in
@@ -21,11 +23,7 @@ func themePath() (path string, explicit bool) {
 	if path := strings.TrimSpace(os.Getenv("GOAT_THEME")); path != "" {
 		return path, true
 	}
-	dir := goatConfigDir()
-	if dir == "" {
-		return "", false
-	}
-	return filepath.Join(dir, "theme.json"), false
+	return settings.File("theme.json"), false
 }
 
 // applyTheme makes the configured theme current: the built-in theme GOAT_THEME names,
@@ -130,7 +128,7 @@ func themeOptions() (options []selectOption, values []string) {
 		values = append(values, name)
 	}
 	for _, path := range themeFileCandidates() {
-		options = append(options, selectOption{label: displayPath(path), hint: "your theme file", current: path == current})
+		options = append(options, selectOption{label: textfmt.DisplayPath(path), hint: "your theme file", current: path == current})
 		values = append(values, path)
 	}
 	return options, values
@@ -141,8 +139,8 @@ func themeOptions() (options []selectOption, values []string) {
 // config.json named at startup, while they exist.
 func themeFileCandidates() []string {
 	var candidates []string
-	if dir := goatConfigDir(); dir != "" {
-		candidates = append(candidates, filepath.Join(dir, "theme.json"))
+	if path := settings.File("theme.json"); path != "" {
+		candidates = append(candidates, path)
 	}
 	candidates = append(candidates, themeFiles...)
 	var files []string
@@ -169,7 +167,7 @@ func themeLabel(setting string) string {
 	if name, ok := style.BuiltinName(setting); ok {
 		return name + " theme"
 	}
-	return "theme in " + displayPath(setting)
+	return "theme in " + textfmt.DisplayPath(setting)
 }
 
 // switchTheme makes setting, a built-in theme's name or a theme file's path, the theme
@@ -186,7 +184,7 @@ func switchTheme(setting string) error {
 		}
 		loaded, problems, err := style.LoadTheme(setting)
 		if err != nil {
-			return fmt.Errorf("the theme in %s cannot be used: %w", displayPath(setting), err)
+			return fmt.Errorf("the theme in %s cannot be used: %w", textfmt.DisplayPath(setting), err)
 		}
 		for _, problem := range problems {
 			warnf("theme %s: %s", setting, problem)
@@ -205,17 +203,16 @@ func switchTheme(setting string) error {
 	// The shell's GOAT_THEME wins over config.json at the next start, so it is left
 	// alone and only this session changes. Once goat has set it, it is goat's.
 	message := "Switched to the " + themeLabel(setting) + "."
-	if strings.TrimSpace(os.Getenv("GOAT_THEME")) != "" && envSources["GOAT_THEME"] == "" {
+	if settings.SetInShell("GOAT_THEME") {
 		fmt.Println(formatSuccess(message) + style.Muted.Render(" GOAT_THEME is set in your shell, so it applies again at the next start."))
 		return nil
 	}
-	os.Setenv("GOAT_THEME", setting)
-	if configPath() == "" {
-		envSources["GOAT_THEME"] = "/theme"
+	if settings.ConfigPath() == "" {
+		settings.SetVariable("GOAT_THEME", setting, "/theme")
 		fmt.Println(formatSuccess(message) + style.Muted.Render(" There is no config directory to save it in, so it lasts for this session."))
 		return nil
 	}
-	envSources["GOAT_THEME"] = displayPath(configPath())
+	settings.SetVariable("GOAT_THEME", setting, textfmt.DisplayPath(settings.ConfigPath()))
 	// A file under the home directory is saved as ~/..., which config.json reads, so a
 	// config.json kept in a dotfiles repository works under another home directory.
 	saved := setting
@@ -225,19 +222,11 @@ func switchTheme(setting string) error {
 		}
 	}
 	value, _ := json.Marshal(saved)
-	if err := writeJSONField(configPath(), "config.json", "theme", value, configFileMode()); err != nil {
+	if err := settings.SaveConfigField("theme", value); err != nil {
 		return fmt.Errorf("switched for this session, but saving it failed: %w", err)
 	}
-	fmt.Println(formatSuccess(message) + style.Muted.Render(" Saved in "+displayPath(configPath())+"."))
+	fmt.Println(formatSuccess(message) + style.Muted.Render(" Saved in "+textfmt.DisplayPath(settings.ConfigPath())+"."))
 	return nil
-}
-
-// configFileMode keeps config.json's permissions when it exists.
-func configFileMode() os.FileMode {
-	if info, err := os.Stat(configPath()); err == nil {
-		return info.Mode().Perm()
-	}
-	return 0o644
 }
 
 // reloadTheme reads the configured theme again, such as after editing the theme file,
@@ -247,7 +236,7 @@ func reloadTheme() error {
 	switch {
 	case using == "":
 		wanted, _ := themePath()
-		fmt.Println("Using the default theme. " + style.Muted.Render(fmt.Sprintf(`Set "theme" in %s, or put your own in %s.`, displayPath(configPath()), wanted)))
+		fmt.Println("Using the default theme. " + style.Muted.Render(fmt.Sprintf(`Set "theme" in %s, or put your own in %s.`, textfmt.DisplayPath(settings.ConfigPath()), wanted)))
 	case strings.HasPrefix(using, "the built-in "):
 		fmt.Println("Using " + using + ".")
 	default:

@@ -12,6 +12,7 @@ import (
 
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
 )
 
@@ -21,7 +22,7 @@ func TestRunTUIChecksGoatsOwnScreen(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
 	config := filepath.Join(workDir, "config")
-	command := "GOAT_TEST_MAIN=1 ANTHROPIC_API_KEY=test XDG_CONFIG_HOME=" + shellQuote(config) + " " + shellQuote(os.Args[0]) + " -test.run='^TestMainProcess$'"
+	command := "GOAT_TEST_MAIN=1 ANTHROPIC_API_KEY=test XDG_CONFIG_HOME=" + textfmt.ShellQuote(config) + " " + textfmt.ShellQuote(os.Args[0]) + " -test.run='^TestMainProcess$'"
 	arguments, _ := json.Marshal(map[string]any{
 		"command": command,
 		"cols":    90,

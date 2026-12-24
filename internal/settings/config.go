@@ -1,4 +1,4 @@
-package main
+package settings
 
 import (
 	"encoding/json"
@@ -15,30 +15,8 @@ import (
 	"github.com/azs06/goat/internal/jsonfile"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
 )
-
-// goat reads three files from its config directory, never from the workspace:
-//
-//   - config.json holds settings and providers; it never holds keys, so it is safe to
-//     share or keep in a dotfiles repository.
-//   - auth.json holds keys, or commands that print them, and is readable only by the user.
-//   - .env is the older way to set both, still read below the JSON files.
-//
-// Settings are looked up in the shell, then config.json, then .env. A provider's key is
-// settled as a group in the same order: if the shell sets any of its credential
-// variables or their _COMMAND, auth.json and .env are not used for it; otherwise if
-// auth.json names it, .env is not used for it.
-
-// configPath and authPath are the JSON files in goat's config directory, or "".
-func configPath() string { return configFile("config.json") }
-func authPath() string   { return configFile("auth.json") }
-
-func configFile(name string) string {
-	if dir := goatConfigDir(); dir != "" {
-		return filepath.Join(dir, name)
-	}
-	return ""
-}
 
 // configSetting is a config.json setting that stands in for an environment variable,
 // below the shell.
@@ -60,11 +38,11 @@ var configSettings = []configSetting{
 	{"max_tool_rounds", "GOAT_MAX_TOOL_ROUNDS", parseCountSetting},
 }
 
-// configStartup holds config.json's model and effort. They are defaults for a start
+// Startup holds config.json's model and effort. They are defaults for a start
 // without a saved session, not overrides like GOAT_MODEL, so /model choices still last.
-var configStartup struct {
-	model  string
-	effort string
+var Startup struct {
+	Model  string
+	Effort string
 }
 
 // configFields lists config.json's fields, for errors.
@@ -82,7 +60,7 @@ func configFields() string {
 // open is skipped with a warning; one it cannot parse stops goat, naming the file and
 // line without quoting it.
 func loadConfigFile() (entries []provider.Entry, warnings []string, err error) {
-	path := configPath()
+	path := ConfigPath()
 	if path == "" {
 		return nil, nil, nil
 	}
@@ -91,11 +69,11 @@ func loadConfigFile() (entries []provider.Entry, warnings []string, err error) {
 		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, []string{fmt.Sprintf("skipping %s: %v", displayPath(path), err)}, nil
+		return nil, []string{fmt.Sprintf("skipping %s: %v", textfmt.DisplayPath(path), err)}, nil
 	}
-	entries, err = applyConfig(data, displayPath(path))
+	entries, err = applyConfig(data, textfmt.DisplayPath(path))
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", displayPath(path), err)
+		return nil, nil, fmt.Errorf("%s: %w", textfmt.DisplayPath(path), err)
 	}
 	return entries, nil, nil
 }
@@ -116,7 +94,7 @@ func applyConfig(data []byte, source string) ([]provider.Entry, error) {
 			if json.Unmarshal(field.Value, &model) != nil || strings.TrimSpace(model) == "" {
 				return nil, fail("model must be a model name such as \"anthropic:claude-opus-5-5\"")
 			}
-			configStartup.model = strings.TrimSpace(model)
+			Startup.Model = strings.TrimSpace(model)
 		case "effort":
 			var effort string
 			if json.Unmarshal(field.Value, &effort) != nil {
@@ -125,7 +103,7 @@ func applyConfig(data []byte, source string) ([]provider.Entry, error) {
 			if _, err := provider.ParseEffort(effort); err != nil {
 				return nil, fail("effort must be one of " + provider.JoinEfforts(provider.EffortLevels))
 			}
-			configStartup.effort = strings.TrimSpace(effort)
+			Startup.Effort = strings.TrimSpace(effort)
 		case "base_urls":
 			urls, err := jsonfile.Object(field.Value, `base_urls must be an object such as {"anthropic": "https://proxy.example"}`)
 			if err != nil {
@@ -186,10 +164,9 @@ func applyConfig(data []byte, source string) ([]provider.Entry, error) {
 		if strings.TrimSpace(os.Getenv(variable)) != "" {
 			continue
 		}
-		if err := os.Setenv(variable, values[variable]); err != nil {
+		if err := SetVariable(variable, values[variable], source); err != nil {
 			return nil, err
 		}
-		envSources[variable] = source
 	}
 	return entries, nil
 }
@@ -249,122 +226,4 @@ func parseThemeSetting(raw json.RawMessage) (string, error) {
 		return "", fmt.Errorf("must be a built-in theme (%s) or the full path of a theme file%s", strings.Join(style.BuiltinNames(), ", "), hint)
 	}
 	return value, nil
-}
-
-// authCommands are auth.json's key_command values, by provider.
-var authCommands = map[string]string{}
-
-// authSettled are the providers auth.json supplies, so the global .env is not used for
-// them.
-var authSettled = map[string]bool{}
-
-// authOrigins say where each stored key came from, for /status.
-var authOrigins = map[string]string{}
-
-// authFields are what a provider's entry in auth.json may hold: exactly one of them.
-var authFields = []string{"key", "auth_token", "key_command"}
-
-// loadAuthFile reads auth.json: each provider's key goes into goat's memory, never the
-// environment, unless the shell already supplies that provider. A key_command is run by
-// runKeyCommands. Errors name the file and line and never quote it.
-func loadAuthFile() (warnings []string, err error) {
-	path := authPath()
-	if path == "" {
-		return nil, nil
-	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return []string{fmt.Sprintf("skipping %s: %v", displayPath(path), err)}, nil
-	}
-	if warning := sharedFileWarning(path); warning != "" {
-		warnings = append(warnings, warning)
-	}
-	more, err := applyAuth(data, displayPath(path))
-	if err != nil {
-		return warnings, fmt.Errorf("%s: %w", displayPath(path), err)
-	}
-	return append(warnings, more...), nil
-}
-
-// applyAuth parses auth.json and stores its keys. source names the file for /status.
-func applyAuth(data []byte, source string) (warnings []string, err error) {
-	fields, err := jsonfile.Object(data, `auth.json must be a JSON object such as {"openai": {"key": "sk-..."}}`)
-	if err != nil {
-		return nil, err
-	}
-	for _, field := range fields {
-		fail := func(message string) error { return &jsonfile.Error{Line: field.Line, Message: message} }
-		name := field.Name
-		if strings.HasPrefix(name, "$") {
-			continue
-		}
-		if !slices.Contains(provider.Names, name) {
-			// An entry may have been removed from config.json; its key does no harm.
-			warnings = append(warnings, fmt.Sprintf("%s line %d: %s is not a provider; it is ignored", source, field.Line, jsonfile.Quote(name, "the name")))
-			continue
-		}
-		credential := map[string]string{}
-		var key string
-		if json.Unmarshal(field.Value, &key) == nil {
-			// "openai": "sk-..." is short for "openai": {"key": "sk-..."}.
-			credential["key"] = key
-		} else {
-			members, err := jsonfile.Object(field.Value, name+` must be an object such as {"key": "..."} or {"key_command": "..."}`)
-			if err != nil {
-				var fileErr *jsonfile.Error
-				if errors.As(err, &fileErr) {
-					return nil, fail(fileErr.Message)
-				}
-				return nil, fail(err.Error())
-			}
-			for _, member := range members {
-				if !slices.Contains(authFields, member.Name) {
-					return nil, fail(fmt.Sprintf("%s has %s; it takes one of %s", name, jsonfile.Quote(member.Name, "an unknown field"), strings.Join(authFields, ", ")))
-				}
-				var value string
-				if json.Unmarshal(member.Value, &value) != nil {
-					return nil, fail(name + "." + member.Name + " must be a string")
-				}
-				credential[member.Name] = value
-			}
-		}
-		if len(credential) != 1 {
-			return nil, fail(name + " needs exactly one of " + strings.Join(authFields, ", "))
-		}
-		for kind, value := range credential {
-			value = strings.TrimSpace(value)
-			if value == "" {
-				return nil, fail(name + "." + kind + " is empty")
-			}
-			if kind == "auth_token" && name != provider.Anthropic {
-				return nil, fail("auth_token is only for anthropic; use key")
-			}
-			if shellSettles(name) {
-				continue
-			}
-			authSettled[name] = true
-			provider.NameInAuth(name)
-			switch kind {
-			case "key_command":
-				authCommands[name] = value
-			default:
-				provider.StoreKey(name, value, kind == "auth_token")
-				authOrigins[name] = source
-			}
-		}
-	}
-	return warnings, nil
-}
-
-// shellSettles reports a provider whose credential, or a command for it, the shell sets.
-func shellSettles(name string) bool {
-	for _, variable := range provider.CredentialVars[name] {
-		if strings.TrimSpace(os.Getenv(variable)) != "" || strings.TrimSpace(os.Getenv(variable+"_COMMAND")) != "" {
-			return true
-		}
-	}
-	return false
 }

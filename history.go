@@ -172,7 +172,7 @@ func loadHistoryEntries(warn warnFunc) ([]historyEntry, error) {
 		}
 	}
 	if skipped > 0 {
-		warn("skipped %d unreadable line(s) in %s", skipped, displayPath(resolvedPath))
+		warn("skipped %d unreadable line(s) in %s", skipped, textfmt.DisplayPath(resolvedPath))
 	}
 
 	return historyCache.entries[:len(historyCache.entries):len(historyCache.entries)], nil

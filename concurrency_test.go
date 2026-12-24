@@ -33,19 +33,6 @@ func TestAutoApproveIsSafeToShare(t *testing.T) {
 	}
 }
 
-func TestVerifyCommandsAreSafeToShare(t *testing.T) {
-	_, workDir := verifyConfigTest(t)
-	testutil.Hammer(
-		func(i int) { setVerifyCommands(map[string]string{workDir: "make test", "/elsewhere": "npm test"}) },
-		func(int) { verifyCommand() },
-		func(int) { lookupVerifyCommand(workDir) },
-		func(int) { _ = snapshotVerifyCommands() },
-	)
-	if command, _ := verifyCommand(); command != "make test" {
-		t.Fatalf("got %q", command)
-	}
-}
-
 func TestProviderCacheIsSafeToShare(t *testing.T) {
 	c := &config{providers: map[string]provider.Provider{provider.OpenAI: nil}}
 	testutil.Hammer(

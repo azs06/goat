@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/workspace"
@@ -172,8 +173,8 @@ type bashApprover struct {
 }
 
 func (a *bashApprover) approve(ctx context.Context, command, workdir string) error {
-	touchesState := mentionsStateDir(command, workdir)
-	touchesKeys := mentionsConfigDir(command, workdir)
+	touchesState := settings.MentionsStateDir(command, workdir)
+	touchesKeys := settings.MentionsConfigDir(command, workdir)
 	if a.autoApprove.Load() && !touchesState && !touchesKeys {
 		return nil
 	}
@@ -194,10 +195,10 @@ func (a *bashApprover) approve(ctx context.Context, command, workdir string) err
 	defer resume()
 
 	if touchesState {
-		fmt.Println("\n" + formatWarning("This command may touch goat's state directory, "+displayPath(workspace.StateHome())+", with the history and undo snapshots; run_bash changes are not undoable."))
+		fmt.Println("\n" + formatWarning("This command may touch goat's state directory, "+textfmt.DisplayPath(workspace.StateHome())+", with the history and undo snapshots; run_bash changes are not undoable."))
 	}
 	if touchesKeys {
-		fmt.Println("\n" + formatWarning("This command mentions goat's config directory, where "+displayPath(globalEnvPath())+" may hold your API keys."))
+		fmt.Println("\n" + formatWarning("This command mentions goat's config directory, where "+textfmt.DisplayPath(settings.EnvPath())+" may hold your API keys."))
 	}
 	if a.label != "" {
 		fmt.Print("\n" + a.label)

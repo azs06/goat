@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/skills"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
@@ -267,13 +268,13 @@ func commandHistory(ctx context.Context, c *config, args []string) error {
 	}
 
 	if info, err := os.Stat(resolvedPath); err == nil {
-		fmt.Println(renderKeyValues([][2]string{{"Conversation history:", fmt.Sprintf("%s %s", displayPath(relPath), style.Muted.Render(fmt.Sprintf("(%d bytes)", info.Size())))}}))
+		fmt.Println(renderKeyValues([][2]string{{"Conversation history:", fmt.Sprintf("%s %s", textfmt.DisplayPath(relPath), style.Muted.Render(fmt.Sprintf("(%d bytes)", info.Size())))}}))
 		return nil
 	} else if !os.IsNotExist(err) {
 		return err
 	}
 
-	fmt.Println(renderKeyValues([][2]string{{"Conversation history:", displayPath(relPath) + " " + style.Muted.Render("(not created yet)")}}))
+	fmt.Println(renderKeyValues([][2]string{{"Conversation history:", textfmt.DisplayPath(relPath) + " " + style.Muted.Render("(not created yet)")}}))
 	return nil
 }
 
@@ -401,7 +402,7 @@ func commandStatus(ctx context.Context, c *config, args []string) error {
 		}
 	}
 	for _, name := range provider.Names {
-		origin := credentialOrigin(name)
+		origin := settings.CredentialOrigin(name)
 		entry, isEntry := provider.LookupEntry(name)
 		if entry.Preset && !provider.Available(name) {
 			// Presets without a key would bury the rows that matter; /login lists them.
@@ -426,7 +427,7 @@ func commandStatus(ctx context.Context, c *config, args []string) error {
 			if endpoint.Custom {
 				origin += "; requests go to " + endpoint.Origin()
 				if !keyless {
-					origin += unencryptedNote(endpoint)
+					origin += settings.UnencryptedNote(endpoint)
 				}
 			}
 			rows = append(rows, [2]string{"Provider:", style.PadRight(name, width) + " " + style.Success.Render("available") + style.Muted.Render(" ("+origin+")")})
@@ -478,12 +479,11 @@ func commandStatus(ctx context.Context, c *config, args []string) error {
 	if c.approver != nil {
 		rows = append(rows, [2]string{"run_bash:", map[bool]string{true: style.Warning.Render("runs without asking"), false: "asks before each command"}[c.approver.autoApprove.Load()]})
 	}
-	if command, source := verifyCommand(); command != "" {
+	if command, source := settings.VerifyCommand(); command != "" {
 		rows = append(rows, [2]string{"Verify:", textfmt.EscapeControls(command) + style.Muted.Render(" ("+source+")")})
 	}
 	if wd, err := os.Getwd(); err == nil {
-		home, _ := os.UserHomeDir()
-		rows = append(rows, [2]string{"Workspace:", textfmt.ShortenHome(wd, home)})
+		rows = append(rows, [2]string{"Workspace:", textfmt.DisplayPath(wd)})
 	}
 	if state, ok := readGitState(); ok {
 		rows = append(rows, [2]string{"Git:", state.footerText()})
@@ -538,7 +538,7 @@ func printModelChoices(c *config, choices []provider.Model) {
 		return
 	}
 	if len(choices) == 0 {
-		fmt.Println(style.Warning.Render("No models are available: " + strings.TrimPrefix(strings.TrimPrefix(noAPIKeyMessage(), "no API key found; "), "no provider can be used; ") + "."))
+		fmt.Println(style.Warning.Render("No models are available: " + strings.TrimPrefix(strings.TrimPrefix(settings.NoKeyMessage(), "no API key found; "), "no provider can be used; ") + "."))
 		return
 	}
 	fmt.Println(style.Strong.Render("Models") + style.Muted.Render(" (only providers with an API key are listed):"))

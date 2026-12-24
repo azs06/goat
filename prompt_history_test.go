@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/azs06/goat/internal/testutil"
 )
 
 func TestPromptHistoryBrowsing(t *testing.T) {
@@ -30,7 +32,7 @@ func TestPromptHistoryBrowsing(t *testing.T) {
 
 func TestPromptHistoryFile(t *testing.T) {
 	workDir := t.TempDir()
-	chdirForTest(t, workDir)
+	testutil.Chdir(t, workDir)
 
 	history := loadPromptHistory()
 	history = rememberPrompt(history, "one")
@@ -44,7 +46,7 @@ func TestPromptHistoryFile(t *testing.T) {
 
 func TestPathCompletion(t *testing.T) {
 	workDir := t.TempDir()
-	chdirForTest(t, workDir)
+	testutil.Chdir(t, workDir)
 	for _, dir := range []string{"internal/provider", "internal/style", ".goat"} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)

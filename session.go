@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -141,7 +142,7 @@ func loadSessionFile(path string) (*savedSession, error) {
 		if renameErr := os.Rename(resolvedPath, corruptPath); renameErr != nil {
 			return nil, fmt.Errorf("read %s: %w", path, decodeErr)
 		}
-		historyWarnf("%s was unreadable (%v); moved it to %s", displayPath(resolvedPath), decodeErr, displayPath(corruptPath))
+		historyWarnf("%s was unreadable (%v); moved it to %s", textfmt.DisplayPath(resolvedPath), decodeErr, textfmt.DisplayPath(corruptPath))
 		return nil, nil
 	}
 	return &session, nil

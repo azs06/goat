@@ -3,15 +3,15 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
+	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/skills"
 	"github.com/azs06/goat/internal/workspace"
 )
 
 func init() {
-	skills.UserConfigDir = goatConfigDir
+	skills.UserConfigDir = settings.Dir
 }
 
 // Project instructions are notes for the agent kept with the code: AGENTS.md (or
@@ -26,12 +26,7 @@ var projectInstructionFiles = []string{"AGENTS.md", "GOAT.md", "CLAUDE.md"}
 // maxInstructionBytes caps each file, so a huge one cannot crowd out the conversation.
 const maxInstructionBytes = 32 * 1024
 
-func userInstructionsPath() string {
-	if dir := goatConfigDir(); dir != "" {
-		return filepath.Join(dir, "AGENTS.md")
-	}
-	return ""
-}
+func userInstructionsPath() string { return settings.File("AGENTS.md") }
 
 type instructionFile struct {
 	label, content string

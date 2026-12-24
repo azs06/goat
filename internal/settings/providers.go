@@ -1,25 +1,20 @@
-package main
+package settings
 
 import (
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/textfmt"
 )
 
 // providerEntriesPath is the providers.json in goat's config directory, or "" when there
 // is no config directory. Like the global .env it is never read from the workspace: an
 // entry decides where a key is sent.
-func providerEntriesPath() string {
-	if dir := goatConfigDir(); dir != "" {
-		return filepath.Join(dir, "providers.json")
-	}
-	return ""
-}
+func providerEntriesPath() string { return File("providers.json") }
 
 // loadProviderEntries registers the providers config.json adds (fromConfig) and those
 // in providers.json, the older file for them, then goat's presets, such as openrouter,
@@ -33,18 +28,18 @@ func loadProviderEntries(fromConfig []provider.Entry) (warnings []string, err er
 		switch {
 		case errors.Is(readErr, fs.ErrNotExist):
 		case readErr != nil:
-			warnings = append(warnings, fmt.Sprintf("skipping %s: %v", displayPath(path), readErr))
+			warnings = append(warnings, fmt.Sprintf("skipping %s: %v", textfmt.DisplayPath(path), readErr))
 		default:
 			more, err := provider.ParseEntries(data)
 			if err != nil {
-				return warnings, fmt.Errorf("%s: %w", displayPath(path), err)
+				return warnings, fmt.Errorf("%s: %w", textfmt.DisplayPath(path), err)
 			}
 			for i := range more {
-				more[i].Source = displayPath(path)
+				more[i].Source = textfmt.DisplayPath(path)
 			}
 			for _, entry := range more {
 				if slices.ContainsFunc(entries, func(e provider.Entry) bool { return e.Name == entry.Name }) {
-					return warnings, fmt.Errorf("%s defines %s, which config.json's providers define too; keep one", displayPath(path), entry.Name)
+					return warnings, fmt.Errorf("%s defines %s, which config.json's providers define too; keep one", textfmt.DisplayPath(path), entry.Name)
 				}
 			}
 			entries = append(entries, more...)

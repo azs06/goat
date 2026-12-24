@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/testutil"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
 	"github.com/azs06/goat/internal/workspace"
 )
@@ -37,7 +38,7 @@ func TestSubagentsInTheTerminal(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
 	config := filepath.Join(workDir, "config")
-	command := "GOAT_TEST_MAIN=1 ANTHROPIC_API_KEY=test ANTHROPIC_BASE_URL=" + shellQuote(fake.server.URL) + " XDG_CONFIG_HOME=" + shellQuote(config) + " " + shellQuote(os.Args[0]) + " -test.run='^TestMainProcess$'"
+	command := "GOAT_TEST_MAIN=1 ANTHROPIC_API_KEY=test ANTHROPIC_BASE_URL=" + textfmt.ShellQuote(fake.server.URL) + " XDG_CONFIG_HOME=" + textfmt.ShellQuote(config) + " " + textfmt.ShellQuote(os.Args[0]) + " -test.run='^TestMainProcess$'"
 	out, err := workspace.RunTUI(context.Background(), workspace.TUIRun{
 		Command: command,
 		Cols:    100,
@@ -114,7 +115,7 @@ func TestSubagentApprovalInTheTerminal(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
 	config := filepath.Join(workDir, "config")
-	command := "GOAT_TEST_MAIN=1 ANTHROPIC_API_KEY=test ANTHROPIC_BASE_URL=" + shellQuote(fake.server.URL) + " XDG_CONFIG_HOME=" + shellQuote(config) + " " + shellQuote(os.Args[0]) + " -test.run='^TestMainProcess$'"
+	command := "GOAT_TEST_MAIN=1 ANTHROPIC_API_KEY=test ANTHROPIC_BASE_URL=" + textfmt.ShellQuote(fake.server.URL) + " XDG_CONFIG_HOME=" + textfmt.ShellQuote(config) + " " + textfmt.ShellQuote(os.Args[0]) + " -test.run='^TestMainProcess$'"
 	out, err := workspace.RunTUI(context.Background(), workspace.TUIRun{
 		Command: command,
 		Cols:    100,
@@ -172,7 +173,7 @@ func TestMidTurnAttachInTheTerminal(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
 	config := filepath.Join(workDir, "config")
-	command := "GOAT_TEST_MAIN=1 ANTHROPIC_API_KEY=test ANTHROPIC_BASE_URL=" + shellQuote(fake.server.URL) + " XDG_CONFIG_HOME=" + shellQuote(config) + " " + shellQuote(os.Args[0]) + " -test.run='^TestMainProcess$'"
+	command := "GOAT_TEST_MAIN=1 ANTHROPIC_API_KEY=test ANTHROPIC_BASE_URL=" + textfmt.ShellQuote(fake.server.URL) + " XDG_CONFIG_HOME=" + textfmt.ShellQuote(config) + " " + textfmt.ShellQuote(os.Args[0]) + " -test.run='^TestMainProcess$'"
 	out, err := workspace.RunTUI(context.Background(), workspace.TUIRun{
 		Command: command,
 		Cols:    100,

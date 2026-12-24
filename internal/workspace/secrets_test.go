@@ -3,8 +3,11 @@ package workspace
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/azs06/goat/internal/provider"
 )
 
 func TestSecretFilesAreClosedToFileTools(t *testing.T) {
@@ -63,4 +66,45 @@ func TestRunBashDoesNotInheritCredentials(t *testing.T) {
 	if !strings.Contains(output, "GOAT_HARMLESS=visible") {
 		t.Error("expected ordinary variables to be passed on")
 	}
+}
+
+func TestKeyCommandsAreHiddenFromCommands(t *testing.T) {
+	env := CommandEnvironment([]string{"OPENAI_API_KEY_COMMAND=echo sk-literal", "ANTHROPIC_AUTH_TOKEN_COMMAND=op read x", "MY_SERVICE_API_KEY_COMMAND=x", "BUILD_COMMAND=make"})
+	if !slices.Equal(env, []string{"BUILD_COMMAND=make"}) {
+		t.Errorf("got %q", env)
+	}
+}
+
+func TestBaseURLsAreHiddenFromCommands(t *testing.T) {
+	env := CommandEnvironment([]string{"OPENAI_BASE_URL=https://proxy.example/t/FAKE/v1", "anthropic_base_url=https://p", "SITE_URL=https://x"})
+	if !slices.Equal(env, []string{"SITE_URL=https://x"}) {
+		t.Errorf("got %q", env)
+	}
+}
+
+func TestEntryKeysAreHiddenFromCommands(t *testing.T) {
+	registerEntries(t, `{"proxy": {"api": "anthropic", "base_url": "https://p.example", "key_env": "WORK_LLM"},
+		"router": {"api": "openai", "base_url": "https://router.example/v1", "key_command": "x"}}`)
+	env := CommandEnvironment([]string{"WORK_LLM=secret", "WORK_LLM_COMMAND=op read x", "GOAT_PROVIDER_ROUTER_KEY=secret", "PATH=/bin"})
+	if !slices.Equal(env, []string{"PATH=/bin"}) {
+		t.Fatalf("got %q", env)
+	}
+}
+
+func TestEntryKeysAreHiddenWhateverTheirCase(t *testing.T) {
+	registerEntries(t, `{"proxy": {"api": "anthropic", "base_url": "https://p.example", "key_env": "WORK_LLM"}}`)
+	if env := CommandEnvironment([]string{"work_llm=secret", "PATH=/bin"}); !slices.Equal(env, []string{"PATH=/bin"}) {
+		t.Fatalf("got %q", env)
+	}
+}
+
+// registerEntries registers provider entries for one test.
+func registerEntries(t *testing.T, json string) {
+	t.Helper()
+	entries, err := provider.ParseEntries([]byte(json))
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.RegisterEntries(entries)
+	t.Cleanup(provider.ResetEntries)
 }

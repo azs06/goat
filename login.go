@@ -1,21 +1,17 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
-	"github.com/azs06/goat/internal/jsonfile"
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/terminal"
 	"github.com/azs06/goat/internal/textfmt"
@@ -32,7 +28,7 @@ func keylessNotice() string {
 
 // loginInstructions say how to add a key without /login, which needs a terminal.
 func loginInstructions() string {
-	return fmt.Sprintf(`/login needs an interactive terminal. Instead, add the key to %s, such as {"openai": {"key": "sk-..."}}, and start goat again.`, displayPath(authPath()))
+	return fmt.Sprintf(`/login needs an interactive terminal. Instead, add the key to %s, such as {"openai": {"key": "sk-..."}}, and start goat again.`, textfmt.DisplayPath(settings.AuthPath()))
 }
 
 func commandLogin(ctx context.Context, c *config, args []string) error {
@@ -46,7 +42,7 @@ func commandLogin(ctx context.Context, c *config, args []string) error {
 		fmt.Println(loginInstructions())
 		return nil
 	}
-	path := authPath()
+	path := settings.AuthPath()
 	if path == "" {
 		return errors.New("goat has no config directory to keep auth.json in; set HOME or XDG_CONFIG_HOME")
 	}
@@ -69,7 +65,7 @@ func commandLogin(ctx context.Context, c *config, args []string) error {
 	}
 	label := provider.Label(name)
 	// Where the key will go, before it is typed: a keyless start printed no notices.
-	if notice := endpointNotice(name); notice != "" {
+	if notice := settings.EndpointNotice(name); notice != "" {
 		fmt.Println(formatWarning(notice))
 	}
 
@@ -80,12 +76,12 @@ func commandLogin(ctx context.Context, c *config, args []string) error {
 		return err
 	}
 
-	previous, err := authEntryKind(path, name)
+	previous, err := settings.AuthEntryKind(path, name)
 	if err != nil {
 		return err
 	}
 	if previous == "key_command" || previous == "auth_token" {
-		answer, err := c.ask(ctx, fmt.Sprintf("%s has a %s in %s; replace it with an API key? [y/N] ", label, previous, displayPath(path)))
+		answer, err := c.ask(ctx, fmt.Sprintf("%s has a %s in %s; replace it with an API key? [y/N] ", label, previous, textfmt.DisplayPath(path)))
 		if err != nil {
 			return err
 		}
@@ -107,10 +103,10 @@ func commandLogin(ctx context.Context, c *config, args []string) error {
 		return err
 	}
 
-	if err := writeAuthKey(path, name, key); err != nil {
+	if err := settings.WriteAuthKey(path, name, key); err != nil {
 		return err
 	}
-	fmt.Println(formatSuccess(fmt.Sprintf("Saved the %s key to %s, which only you can read.", label, displayPath(path))))
+	fmt.Println(formatSuccess(fmt.Sprintf("Saved the %s key to %s, which only you can read.", label, textfmt.DisplayPath(path))))
 	if variable := applyLogin(c, name, key); variable != "" {
 		fmt.Println(formatWarning(fmt.Sprintf("%s is set in your shell, and the shell wins over auth.json; unset it to use the saved key.", variable)))
 		return nil
@@ -142,7 +138,7 @@ func loginGroup(name string) string {
 
 // loginStatus says whether a provider has a key now, for /login's list.
 func loginStatus(name string) string {
-	if origin := credentialOrigin(name); origin != "" {
+	if origin := settings.CredentialOrigin(name); origin != "" {
 		return origin
 	}
 	if entry, ok := provider.LookupEntry(name); ok && entry.Keyless() && provider.Available(name) {
@@ -237,7 +233,7 @@ func readSecret(ctx context.Context, keys *lineReader, prompt string) (string, e
 	defer resume()
 	restore, err := terminal.EnterCbreak()
 	if err != nil {
-		return "", fmt.Errorf("goat cannot hide what you type in this terminal, so it will not ask for the key; add it to %s instead", displayPath(authPath()))
+		return "", fmt.Errorf("goat cannot hide what you type in this terminal, so it will not ask for the key; add it to %s instead", textfmt.DisplayPath(settings.AuthPath()))
 	}
 	defer restore()
 
@@ -328,189 +324,12 @@ func collectSecret(ctx context.Context, readKey func(context.Context) (string, e
 	}
 }
 
-// authEntryKind is what auth.json holds for a provider now: "key", "auth_token",
-// "key_command", or "" when it has nothing for it or there is no file.
-func authEntryKind(path, name string) (string, error) {
-	fields, err := readAuthFields(path)
-	if err != nil {
-		return "", err
-	}
-	for _, field := range fields {
-		if field.Name != name {
-			continue
-		}
-		var members map[string]json.RawMessage
-		if json.Unmarshal(field.Value, &members) != nil {
-			return "key", nil
-		}
-		for _, kind := range authFields {
-			if _, ok := members[kind]; ok {
-				return kind, nil
-			}
-		}
-	}
-	return "", nil
-}
-
-// readAuthFields reads auth.json's top-level fields, in order. A missing or empty file
-// has none. Errors never quote the file.
-func readAuthFields(path string) ([]jsonfile.Field, error) {
-	return readJSONFields(path, "auth.json")
-}
-
-// readJSONFields reads the top-level fields of a JSON object file, in order. A missing
-// or empty file has none. Errors never quote the file, which may hold keys.
-func readJSONFields(path, what string) ([]jsonfile.Field, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		return nil, nil
-	}
-	fields, err := jsonfile.Object(data, what+" must be a JSON object")
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w; fix it, then try again", displayPath(path), err)
-	}
-	return fields, nil
-}
-
-// writeAuthKey sets a provider's key in auth.json and keeps everything else in it. The
-// file is readable only by the user.
-func writeAuthKey(path, name, key string) error {
-	var value bytes.Buffer
-	encoder := json.NewEncoder(&value)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(map[string]string{"key": key}); err != nil {
-		return err
-	}
-	return writeJSONField(path, "auth.json", name, bytes.TrimSpace(value.Bytes()), 0o600)
-}
-
-// writeJSONField sets one top-level field of a JSON object file (auth.json, config.json)
-// and keeps the others, in order. The file is replaced in one step with mode perm; a
-// symbolic link, as from a dotfiles repository, is followed and its target replaced.
-func writeJSONField(path, what, name string, value json.RawMessage, perm os.FileMode) error {
-	path, err := followLinks(path)
-	if err != nil {
-		return err
-	}
-	fields, err := readJSONFields(path, what)
-	if err != nil {
-		return err
-	}
-
-	entry := jsonfile.Field{Name: name, Value: value}
-	replaced := false
-	for i := range fields {
-		if fields[i].Name == name {
-			fields[i], replaced = entry, true
-		}
-	}
-	if !replaced {
-		fields = append(fields, entry)
-	}
-
-	var out bytes.Buffer
-	out.WriteString("{\n")
-	for i, field := range fields {
-		quoted, err := json.Marshal(field.Name)
-		if err != nil {
-			return err
-		}
-		var indented bytes.Buffer
-		if err := json.Indent(&indented, field.Value, "  ", "  "); err != nil {
-			return err
-		}
-		out.WriteString("  " + string(quoted) + ": " + indented.String())
-		if i < len(fields)-1 {
-			out.WriteString(",")
-		}
-		out.WriteString("\n")
-	}
-	out.WriteString("}\n")
-
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, "."+strings.TrimSuffix(filepath.Base(path), ".json")+"-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(out.Bytes()); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
-
-// followLinks resolves path through symbolic links, including one whose target does not
-// exist yet, as a dotfiles repository may leave for a file kept out of it.
-func followLinks(path string) (string, error) {
-	for range 40 {
-		info, err := os.Lstat(path)
-		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
-			// A missing file, or a real one, possibly in a linked directory.
-			if resolved, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
-				return filepath.Join(resolved, filepath.Base(path)), nil
-			}
-			return path, nil
-		}
-		target, err := os.Readlink(path)
-		if err != nil {
-			return "", err
-		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(path), target)
-		}
-		path = target
-	}
-	return "", fmt.Errorf("%s: too many symbolic links", displayPath(path))
-}
-
-// shellCredential is the provider's credential variable the shell sets, directly or as
-// a _COMMAND, which keeps auth.json from being used for it; "" when there is none. The
-// files goat loaded record the variables they set, so theirs are not the shell's.
-func shellCredential(name string) string {
-	for _, variable := range provider.CredentialVars[name] {
-		if strings.TrimSpace(os.Getenv(variable)) != "" && envSources[variable] == "" {
-			return variable
-		}
-		command := variable + "_COMMAND"
-		if strings.TrimSpace(os.Getenv(command)) != "" && envSources[command] == "" {
-			return command
-		}
-	}
-	return ""
-}
-
-// applyLogin starts using a key /login saved, as auth.json would at the next start. It
-// returns the shell variable that wins over the key instead, if there is one.
+// applyLogin starts using a key /login saved. It returns the shell variable that wins
+// over the key instead, if there is one.
 func applyLogin(c *config, name, key string) string {
-	if variable := shellCredential(name); variable != "" {
+	if variable := settings.UseKey(name, key); variable != "" {
 		return variable
 	}
-	provider.StoreKey(name, key, false)
-	provider.NameInAuth(name)
-	authSettled[name] = true
-	authOrigins[name] = displayPath(authPath())
-	delete(authCommands, name)
 	// Clients made with the old key, including entries that share it, are made again.
 	c.forgetProviders(func(cached string) bool {
 		return cached == name || sharesCredential(cached, name)

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
 )
@@ -48,7 +49,7 @@ const spinnerInterval = 110 * time.Millisecond
 
 // reducedMotion keeps the spinner still: GOAT_REDUCED_MOTION=1 shows a fixed glyph and
 // redraws only once a second, for the elapsed time.
-var reducedMotion = envFlag("GOAT_REDUCED_MOTION")
+var reducedMotion = settings.EnvFlag("GOAT_REDUCED_MOTION")
 
 // startSpinner shows label with an animation until stopSpinner is called. A spinner
 // already running is replaced.

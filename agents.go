@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/textfmt"
@@ -226,7 +227,7 @@ func (h *agentHost) runChild(ctx context.Context, a *subagent.Agent, prompt stri
 // waits for main to ask the user.
 func (h *agentHost) childApprover(a *subagent.Agent) func(ctx context.Context, command, workdir string) error {
 	return func(ctx context.Context, command, workdir string) error {
-		guarded := mentionsStateDir(command, workdir) || mentionsConfigDir(command, workdir)
+		guarded := settings.MentionsStateDir(command, workdir) || settings.MentionsConfigDir(command, workdir)
 		if !guarded && (a.AutoApprove.Load() || h.sessionAutoApprove()) {
 			return nil
 		}
@@ -276,7 +277,7 @@ func (h *agentHost) serveApprovals(ctx context.Context, cfg *config) {
 			req.Answer(err)
 			continue
 		}
-		guarded := mentionsStateDir(req.Command, req.Workdir) || mentionsConfigDir(req.Command, req.Workdir)
+		guarded := settings.MentionsStateDir(req.Command, req.Workdir) || settings.MentionsConfigDir(req.Command, req.Workdir)
 		if !guarded && a.AutoApprove.Load() {
 			// "always" was answered to an earlier request of the same agent.
 			req.Answer(nil)
