@@ -187,10 +187,10 @@ func (s *selector) clear() string {
 var errSelectorUnavailable = errors.New("interactive selection needs a color terminal")
 
 // selectOptionInteractive shows options and returns the index picked, or -1 when the
-// user cancelled. It needs an interactive color terminal; otherwise it returns
-// errSelectorUnavailable and the caller falls back to a typed answer.
-func selectOptionInteractive(ctx context.Context, c *config, title string, options []selectOption) (int, error) {
-	if c.input == nil || !c.interactive || !style.Enabled() {
+// user cancelled. It needs an interactive color terminal; without one, or with nil
+// keys, it returns errSelectorUnavailable and the caller falls back to a typed answer.
+func selectOptionInteractive(ctx context.Context, keys *lineReader, title string, options []selectOption) (int, error) {
+	if keys == nil || !style.Enabled() {
 		return -1, errSelectorUnavailable
 	}
 	resume := suspendInputGuard()
@@ -211,7 +211,7 @@ func selectOptionInteractive(ctx context.Context, c *config, title string, optio
 	width := terminalWidth()
 	fmt.Print(s.render(width))
 	for {
-		key, err := c.input.readKey(ctx)
+		key, err := keys.readKey(ctx)
 		if err != nil {
 			fmt.Print(s.clear())
 			return -1, err

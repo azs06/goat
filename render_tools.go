@@ -71,6 +71,15 @@ func toolDisplayName(name string) string {
 	}
 }
 
+// verifyToolName is the name the verify run is shown and recorded under, like a tool's.
+const verifyToolName = "verify"
+
+// toolTitle names a tool call in a list of them, such as "Bash(go test ./...)".
+func toolTitle(name, rawArgs string) string {
+	summary, _ := toolArgSummary(name, rawArgs)
+	return toolDisplayName(name) + "(" + style.TruncateToWidth(summary, 80) + ")"
+}
+
 // toolArgSummary returns a one-line summary of a call's main arguments and its notable
 // flags. Unknown tools and malformed arguments fall back to the compacted raw arguments.
 func toolArgSummary(name, rawArgs string) (string, []string) {

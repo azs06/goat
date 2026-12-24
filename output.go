@@ -15,7 +15,6 @@ import (
 
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/terminal"
-	"github.com/azs06/goat/internal/tools"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -57,56 +56,36 @@ func recentToolRuns(entries []historyEntry) []toolRun {
 	return runs
 }
 
-// toolOutputByNumber is the nth tool output in the workspace's history, counting from 1
-// at its start, for read_output. It reads the history, the same record /output shows.
-// Numbering the whole history, not the conversation, keeps a number valid after the
-// conversation is compacted: the note that gives it can be carried into the new one.
-func toolOutputByNumber(n int) (string, string, error) {
-	return toolOutputsWarning(warnf)(n)
-}
-
-// toolOutputsWarning is toolOutputByNumber reporting problems reading the history to
-// warn, for a turn's read_output.
-func toolOutputsWarning(warn warnFunc) tools.OutputSource {
-	return func(n int) (string, string, error) { return toolOutputNumbered(n, warn) }
-}
-
-func toolOutputNumbered(n int, warn warnFunc) (string, string, error) {
+// toolOutputNumbered is the nth tool call with output in the workspace's history,
+// counting from 1 at its start, for read_output. It reads the history, the same record
+// /output shows. Numbering the whole history, not the conversation, keeps a number valid
+// after the conversation is compacted: the note that gives it can be carried into the
+// new one. Problems reading the history are reported to warn.
+func toolOutputNumbered(n int, warn warnFunc) (toolRun, error) {
 	entries, err := loadHistoryEntries(warn)
 	if err != nil {
-		return "", "", err
+		return toolRun{}, err
 	}
 	runs := pairToolRuns(entries)
 	if n < 1 || n > len(runs) {
 		if len(runs) == 0 {
-			return "", "", fmt.Errorf("there is no output %d; no tool output has been recorded yet", n)
+			return toolRun{}, fmt.Errorf("there is no output %d; no tool output has been recorded yet", n)
 		}
-		return "", "", fmt.Errorf("there is no output %d; the latest is %d", n, len(runs))
+		return toolRun{}, fmt.Errorf("there is no output %d; the latest is %d", n, len(runs))
 	}
-	run := runs[n-1]
-	return run.title(), run.output.Content, nil
+	return runs[n-1], nil
 }
 
 // latestToolOutputNumber is the number read_output knows the latest tool output by, or
 // false when the history cannot be read. Another agent may append an output at any
 // time, so the number of an output just recorded comes from recordToolOutputNumbered.
-func latestToolOutputNumber() (int, bool) {
-	return latestToolOutputNumberWarn(warnf)
-}
-
-// latestToolOutputNumberWarn is latestToolOutputNumber reporting problems to warn.
-func latestToolOutputNumberWarn(warn warnFunc) (int, bool) {
+func latestToolOutputNumber(warn warnFunc) (int, bool) {
 	entries, err := loadHistoryEntries(warn)
 	if err != nil {
 		return 0, false
 	}
 	n := len(pairToolRuns(entries))
 	return n, n > 0
-}
-
-func (r toolRun) title() string {
-	summary, _ := toolArgSummary(r.call.ToolName, r.call.Arguments)
-	return toolDisplayName(r.call.ToolName) + "(" + style.TruncateToWidth(summary, 80) + ")"
 }
 
 // commandOutput shows the full output of a recent tool call: /output for the latest
@@ -131,9 +110,9 @@ func commandOutput(ctx context.Context, c *config, args []string) error {
 	} else if len(runs) > 1 {
 		options := make([]selectOption, 0, min(len(runs), 50))
 		for i, run := range runs[:min(len(runs), 50)] {
-			options = append(options, selectOption{label: fmt.Sprintf("%d. %s", i+1, escapeControlChars(run.title())), hint: run.output.Status})
+			options = append(options, selectOption{label: fmt.Sprintf("%d. %s", i+1, escapeControlChars(toolTitle(run.call.ToolName, run.call.Arguments))), hint: run.output.Status})
 		}
-		chosen, err := selectOptionInteractive(ctx, c, "Show the output of", options)
+		chosen, err := selectOptionInteractive(ctx, c.keys(), "Show the output of", options)
 		switch {
 		case errors.Is(err, errSelectorUnavailable):
 		case err != nil:
@@ -146,21 +125,22 @@ func commandOutput(ctx context.Context, c *config, args []string) error {
 	}
 
 	run := runs[index]
-	text := style.Strong.Render(escapeControlChars(run.title())) + "\n" + escapeControlChars(run.output.Content)
+	text := style.Strong.Render(escapeControlChars(toolTitle(run.call.ToolName, run.call.Arguments))) + "\n" + escapeControlChars(run.output.Content)
 	if len(run.output.Content) >= maxHistoryFieldChars {
 		text += "\n" + style.Muted.Render(fmt.Sprintf("(the history keeps the first %d characters)", maxHistoryFieldChars))
 	}
-	return showLong(ctx, c, text)
+	return showLong(ctx, c.keys(), text)
 }
 
 // showLong prints text. When it is taller than the terminal it is paged like more:
 // a screenful, then Space for the next one, Enter for one more line, G for the rest or q
 // to stop. Earlier pages stay in the scrollback. Keys are read through goat's own
-// reader, so no other program competes with it for the terminal.
-func showLong(ctx context.Context, c *config, text string) error {
+// reader, so no other program competes with it for the terminal; nil keys, or plain
+// output, print it all.
+func showLong(ctx context.Context, keys *lineReader, text string) error {
 	lines := strings.Split(text, "\n")
 	rows := terminalRows()
-	if c.input == nil || !c.interactive || !style.Enabled() || len(lines) <= rows-2 {
+	if keys == nil || !style.Enabled() || len(lines) <= rows-2 {
 		fmt.Println(text)
 		return nil
 	}
@@ -187,7 +167,7 @@ func showLong(ctx context.Context, c *config, text string) error {
 			break
 		}
 		fmt.Print(style.Subtle.Render(fmt.Sprintf("-- %d%% %s space next page %s enter next line %s G all %s q stop --", shown*100/len(lines), style.Glyphs().Dot, style.Glyphs().Dot, style.Glyphs().Dot, style.Glyphs().Dot)))
-		key, err := c.input.readKey(ctx)
+		key, err := keys.readKey(ctx)
 		fmt.Print("\r\x1b[2K")
 		switch {
 		case err != nil, key == "q", key == "Q", key == "\x1b", key == "\x03":

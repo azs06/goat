@@ -140,7 +140,7 @@ func TestChangesWorkspace(t *testing.T) {
 		{provider.ToolCall{Name: "run_tui", Arguments: `{"command": "vim a", "preview": true}`}, true},
 		{provider.ToolCall{Name: "write_file", Arguments: `not json`}, true},
 	} {
-		if got := changesWorkspace(test.call); got != test.want {
+		if got := changesWorkspace(test.call, nil); got != test.want {
 			t.Errorf("%s %s: got %v", test.call.Name, test.call.Arguments, got)
 		}
 	}

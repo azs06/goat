@@ -169,7 +169,7 @@ func TestRenderApprovalCard(t *testing.T) {
 
 func TestRenderHelpTable(t *testing.T) {
 	withColor(t, false)
-	plain := renderHelpTable(commands)
+	plain := renderHelpTable()
 	chromeAssertPlain(t, "help", plain)
 	for _, want := range []string{"Conversation\n  /clear ", "Start a new conversation", "(also /new, /reset)", "Workspace\n  /plan [on|off]"} {
 		if !strings.Contains(plain, want) {
@@ -179,7 +179,7 @@ func TestRenderHelpTable(t *testing.T) {
 
 	// Colored help wraps long descriptions under their column, but says the same.
 	withColor(t, true)
-	colored := style.StripANSI(renderHelpTable(commands))
+	colored := style.StripANSI(renderHelpTable())
 	if strings.Join(strings.Fields(colored), " ") != strings.Join(strings.Fields(plain), " ") {
 		t.Errorf("colored help differs from plain once unstyled:\n%s", colored)
 	}

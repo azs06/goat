@@ -149,7 +149,7 @@ func commandDiff(ctx context.Context, c *config, args []string) error {
 			b.WriteString(renderGitDiffLine(escapeControlChars(line)) + "\n")
 		}
 	}
-	return showLong(ctx, c, strings.TrimRight(b.String(), "\n"))
+	return showLong(ctx, c.keys(), strings.TrimRight(b.String(), "\n"))
 }
 
 // renderGitDiffLine styles one line of git diff output with the diff roles.

@@ -97,10 +97,10 @@ func renderModelLine(model, effort string, width int) string {
 	return style.Muted.Render(style.TruncateToWidth("  model  "+modelEffortText(model, effort), width-1))
 }
 
-// renderFooter joins the status parts with dots into one dim line that fits in width-1
-// cells; the last column is left free so the cursor never wraps.
-// renderFooter joins the status parts under the prompt. Parts are in order of
-// importance: when they do not fit, the last ones are left out rather than cut.
+// renderFooter joins the status parts under the prompt with dots, into one dim line
+// that fits in width-1 cells; the last column is left free so the cursor never wraps.
+// Parts are in order of importance: when they do not fit, the last ones are left out
+// rather than cut.
 func renderFooter(parts []string, width int) string {
 	join := func(parts []string) string { return "  " + strings.Join(parts, " "+style.Glyphs().Dot+" ") }
 	for len(parts) > 1 && style.VisibleWidth(join(parts)) > width-1 {
@@ -314,7 +314,6 @@ func hardWrap(text string, width int) []string {
 	return append(rows, string(runes))
 }
 
-// renderHelpTable lists the commands in two aligned columns, sorted by name.
 // helpGroups orders the commands /help lists under each heading. Commands missing
 // here are listed under "Other".
 var helpGroups = []struct {
@@ -328,13 +327,15 @@ var helpGroups = []struct {
 	{"goat", []string{"theme", "history", "help", "exit"}},
 }
 
-func renderHelpTable(cmds map[string]*cliCommand) string {
+// renderHelpTable lists the commands in two aligned columns, under the headings of
+// helpGroups.
+func renderHelpTable() string {
 	usageWidth := 0
-	for _, cmd := range cmds {
+	for _, cmd := range slashCommands {
 		usageWidth = max(usageWidth, style.VisibleWidth(cmd.usage))
 	}
 	indent := strings.Repeat(" ", 2+usageWidth+2)
-	row := func(cmd *cliCommand) string {
+	row := func(cmd slashCommand) string {
 		description := cmd.description
 		if len(cmd.aliases) > 0 {
 			aliases := make([]string, len(cmd.aliases))
@@ -355,7 +356,7 @@ func renderHelpTable(cmds map[string]*cliCommand) string {
 	for _, group := range helpGroups {
 		var rows []string
 		for _, name := range group.names {
-			if cmd, ok := cmds[name]; ok {
+			if cmd, ok := slashCommands[name]; ok {
 				rows = append(rows, row(cmd))
 				listed[name] = true
 			}
@@ -369,7 +370,7 @@ func renderHelpTable(cmds map[string]*cliCommand) string {
 		}
 	}
 	var others []string
-	for name := range cmds {
+	for name := range slashCommands {
 		if !listed[name] {
 			others = append(others, name)
 		}
@@ -378,7 +379,7 @@ func renderHelpTable(cmds map[string]*cliCommand) string {
 	if len(others) > 0 {
 		lines = append(lines, "", style.Strong.Render("Other"))
 		for _, name := range others {
-			lines = append(lines, row(cmds[name]))
+			lines = append(lines, row(slashCommands[name]))
 		}
 	}
 	return strings.Join(lines, "\n")

@@ -43,6 +43,16 @@ type queueState struct {
 
 var turnQueue queueState
 
+// What the queue is told by the rest of goat (midturn.go, agents_ui.go).
+var (
+	// runsAtPause reports whether a line typed during main's turn is a command that
+	// runs at the turn's next pause.
+	runsAtPause = func(line string) bool { return false }
+	// liveFooterParts adds what changes while a turn runs, the subagents' badge, to the
+	// footer's parts.
+	liveFooterParts = func(parts []string) []string { return parts }
+)
+
 // lineQueued receives a value when a line is queued, the line being typed is emptied,
 // or Ctrl-G is pressed: for the attach view, which handles each line as it comes and
 // asks about approvals only while nothing is typed, and for main's pauses during its
@@ -187,7 +197,7 @@ func takeMidTurnCommand() (string, bool) {
 		return agentsCommandLine, true
 	}
 	for i, item := range turnQueue.items {
-		if isMidTurnCommand(item) {
+		if runsAtPause(item) {
 			turnQueue.items = append(turnQueue.items[:i:i], turnQueue.items[i+1:]...)
 			return item, true
 		}
@@ -206,7 +216,7 @@ func (q *queueState) midTurnWaiting() []string {
 		waiting = append(waiting, agentsCommandLine)
 	}
 	for _, item := range q.items {
-		if isMidTurnCommand(item) {
+		if runsAtPause(item) {
 			waiting = append(waiting, item)
 		}
 	}
@@ -351,7 +361,7 @@ func queuedInputLines(width int) (lines []string, cursor int) {
 	}
 	for _, item := range turnQueue.items {
 		// During main's turn the commands for its next pause show in the footer.
-		if !midTurn || !isMidTurnCommand(item) {
+		if !midTurn || !runsAtPause(item) {
 			items = append(items, item)
 		}
 	}
@@ -392,6 +402,13 @@ func queuedInputLines(width int) (lines []string, cursor int) {
 	return lines, prefixWidth + editor.pos - start + 1
 }
 
+// setQueueHint sets the hint on the empty input line under the spinner.
+func setQueueHint(hint string) {
+	turnQueue.mu.Lock()
+	defer turnQueue.mu.Unlock()
+	turnQueue.emptyHint = hint
+}
+
 // setTurnFooter sets the status shown under the input while the turn runs.
 func setTurnFooter(parts []string) {
 	turnQueue.mu.Lock()
@@ -414,7 +431,7 @@ func turnFrameLines(width, maxRows int) (lines []string, cursorRow, cursor int) 
 	footer := turnQueue.footer
 	turnQueue.mu.Unlock()
 	if footer != nil {
-		footer = withAgentsPart(footer, agentsFooterPart())
+		footer = liveFooterParts(footer)
 		if status := turnStatusPart(); status != "" {
 			footer = append([]string{status}, footer...)
 		}

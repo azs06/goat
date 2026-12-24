@@ -425,6 +425,15 @@ func suspendInputGuard() func() {
 // nanoseconds.
 var inputWaitTotal atomic.Int64
 
+// keys is where single keys are read from, or nil when goat does not run at an
+// interactive terminal.
+func (c *config) keys() *lineReader {
+	if !c.interactive {
+		return nil
+	}
+	return c.input
+}
+
 // ask shows a question and reads one line of answer while a command runs.
 func (c *config) ask(ctx context.Context, question string) (string, error) {
 	if c.input == nil {
@@ -534,6 +543,7 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 	}
 	if cfg.agents != nil {
 		opts.agents = cfg.agents
+		opts.agentMode = cfg.agents.agentMode
 		opts.serveAgents = func(ctx context.Context) {
 			cfg.agents.serveApprovals(ctx, cfg)
 			// A pause for the commands typed meanwhile, before the queued text steers.
@@ -826,9 +836,9 @@ func readPrompt(cfg *config, gap bool) (string, error) {
 		fmt.Println()
 	}
 	parts := footerParts(cfg)
-	liveFooter := func() string { return renderFooter(withAgentsPart(parts, agentsFooterPart()), width) }
-	footer := liveFooter()
-	if text, ok, err := editPrompt(ctx, cfg.input, cfg.promptHistory, footer, width, sessionImages{cfg}, cfg.agents.promptEvents(liveFooter)); ok {
+	drawFooter := func() string { return renderFooter(liveFooterParts(parts), width) }
+	footer := drawFooter()
+	if text, ok, err := editPrompt(ctx, cfg.input, cfg.promptHistory, footer, width, sessionImages{cfg}, cfg.agents.promptEvents(drawFooter)); ok {
 		if err == nil && strings.TrimSpace(text) != "" {
 			cfg.promptHistory = rememberPrompt(cfg.promptHistory, text)
 			fmt.Println(renderUserMessage(text, width))
@@ -935,6 +945,7 @@ func main() {
 	}
 
 	provider.Warnf = warnf
+	historyWarnf = warnf
 	workspace.Warnf = workspaceWarnf
 	terminal.Warnf = warnf
 	applyTheme()

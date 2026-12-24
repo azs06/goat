@@ -12,8 +12,6 @@ import (
 // The style engine lives in internal/style; this file holds goat's own message
 // formatting and the theme loading built on it.
 
-// terminalWidth is the width of the terminal stdout writes to, clamped to a sensible
-// range, or 80 when it cannot be determined.
 // terminalRows is the terminal's height, or 24 when it is unknown.
 func terminalRows() int {
 	if rows := terminal.Rows(); rows > 0 {
@@ -22,6 +20,8 @@ func terminalRows() int {
 	return 24
 }
 
+// terminalWidth is the width of the terminal stdout writes to, clamped to a sensible
+// range, or 80 when it cannot be determined.
 func terminalWidth() int {
 	width := terminal.Columns()
 	if width <= 0 {

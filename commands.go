@@ -22,12 +22,10 @@ var errExitRequested = errors.New("exit requested")
 
 var commandWordPattern = regexp.MustCompile(`^/[a-z]+$`)
 
+// cliCommand is a slash command and what it runs.
 type cliCommand struct {
-	name        string
-	usage       string
-	description string
-	aliases     []string
-	callback    func(ctx context.Context, c *config, args []string) error
+	slashCommand
+	callback func(ctx context.Context, c *config, args []string) error
 }
 
 // commands is filled in init because commandHelp reads it.
@@ -38,39 +36,40 @@ var (
 
 func init() {
 	list := []*cliCommand{
-		{name: "agents", usage: "/agents [id|log id|stop id|dismiss id]", description: "List the subagents; attach to one to watch it and send it messages (ctrl-g); works while goat is busy", aliases: []string{"tasks"}, callback: commandAgents},
-		{name: "approve", usage: "/approve [on|off]", description: "Show or change whether run_bash commands run without asking", callback: commandApprove},
-		{name: "clear", usage: "/clear", description: "Start a new conversation (the old one is kept for /resume)", aliases: []string{"new", "reset"}, callback: commandClear},
-		{name: "ps", usage: "/ps [stop n|all]", description: "List the commands goat left running in the background, such as a dev server, and stop them", aliases: []string{"jobs"}, callback: commandProcesses},
-		{name: "plan", usage: "/plan [on|off]", description: "Toggle plan mode: goat reads and plans but changes nothing", callback: commandPlan},
-		{name: "codemode", usage: "/codemode [on|off]", description: "Toggle code mode: goat can batch tool calls in one run_code script", callback: commandCodeMode},
-		{name: "diff", usage: "/diff [staged]", description: "Show the uncommitted changes in the workspace's git repository", callback: commandDiff},
-		{name: "copy", usage: "/copy", description: "Copy the last reply to the clipboard", callback: commandCopy},
-		{name: "export", usage: "/export [file]", description: "Write the conversation to a Markdown file", callback: commandExport},
-		{name: "paste", usage: "/paste", description: "Attach the image on the clipboard to your next message (ctrl-v at the prompt)", callback: commandPaste},
-		{name: "output", usage: "/output [n]", description: "Show a tool call's full output (n=1 is the latest)", callback: commandOutput},
-		{name: "compact", usage: "/compact [focus]", description: "Summarize the conversation into a fresh, smaller context", callback: commandCompact},
-		{name: "effort", usage: "/effort [level]", description: "Pick how much the model reasons, or set a level", callback: commandEffort},
-		{name: "exit", usage: "/exit", description: "Exit the Goat", aliases: []string{"quit"}, callback: commandExit},
-		{name: "help", usage: "/help", description: "List the commands and keys", callback: commandHelp},
-		{name: "history", usage: "/history", description: "Show the conversation history path", callback: commandHistory},
-		{name: "login", usage: "/login [provider]", description: "Save a provider's API key to auth.json and start using it", aliases: []string{"auth"}, callback: commandLogin},
-		{name: "model", usage: "/model [name|list]", description: "Pick the model, or switch to one by name", callback: commandModel},
-		{name: "resume", usage: "/resume", description: "Swap back to the previous conversation", callback: commandResume},
-		{name: "retry", usage: "/retry", description: "Send the last prompt again", callback: commandRetry},
-		{name: "skill", usage: "/skill <name> [request]", description: "Load a skill and send the request with it", callback: commandSkill},
-		{name: "skills", usage: "/skills", description: "List the skills goat can load", callback: commandSkills},
-		{name: "status", usage: "/status", description: "Show the model, providers, context size and settings", callback: commandStatus},
-		{name: "theme", usage: "/theme [name]", description: "Pick the theme, or switch to a built-in one such as one-dark (saved in config.json)", callback: commandTheme},
-		{name: "tools", usage: "/tools", description: "List available tools", callback: commandTools},
-		{name: "undo", usage: "/undo [preview|skip]", description: "Undo the latest file change (/undo skip gives up on one that cannot be restored)", callback: commandUndo},
-		{name: "verify", usage: "/verify [command|run|off]", description: "Show or set the command goat runs to check a turn's changes (saved in config.json)", callback: commandVerify},
+		{slashCommand{name: "agents", usage: "/agents [id|log id|stop id|dismiss id]", description: "List the subagents; attach to one to watch it and send it messages (ctrl-g); works while goat is busy", aliases: []string{"tasks"}}, commandAgents},
+		{slashCommand{name: "approve", usage: "/approve [on|off]", description: "Show or change whether run_bash commands run without asking"}, commandApprove},
+		{slashCommand{name: "clear", usage: "/clear", description: "Start a new conversation (the old one is kept for /resume)", aliases: []string{"new", "reset"}}, commandClear},
+		{slashCommand{name: "ps", usage: "/ps [stop n|all]", description: "List the commands goat left running in the background, such as a dev server, and stop them", aliases: []string{"jobs"}}, commandProcesses},
+		{slashCommand{name: "plan", usage: "/plan [on|off]", description: "Toggle plan mode: goat reads and plans but changes nothing"}, commandPlan},
+		{slashCommand{name: "codemode", usage: "/codemode [on|off]", description: "Toggle code mode: goat can batch tool calls in one run_code script"}, commandCodeMode},
+		{slashCommand{name: "diff", usage: "/diff [staged]", description: "Show the uncommitted changes in the workspace's git repository"}, commandDiff},
+		{slashCommand{name: "copy", usage: "/copy", description: "Copy the last reply to the clipboard"}, commandCopy},
+		{slashCommand{name: "export", usage: "/export [file]", description: "Write the conversation to a Markdown file"}, commandExport},
+		{slashCommand{name: "paste", usage: "/paste", description: "Attach the image on the clipboard to your next message (ctrl-v at the prompt)"}, commandPaste},
+		{slashCommand{name: "output", usage: "/output [n]", description: "Show a tool call's full output (n=1 is the latest)"}, commandOutput},
+		{slashCommand{name: "compact", usage: "/compact [focus]", description: "Summarize the conversation into a fresh, smaller context"}, commandCompact},
+		{slashCommand{name: "effort", usage: "/effort [level]", description: "Pick how much the model reasons, or set a level"}, commandEffort},
+		{slashCommand{name: "exit", usage: "/exit", description: "Exit the Goat", aliases: []string{"quit"}}, commandExit},
+		{slashCommand{name: "help", usage: "/help", description: "List the commands and keys"}, commandHelp},
+		{slashCommand{name: "history", usage: "/history", description: "Show the conversation history path"}, commandHistory},
+		{slashCommand{name: "login", usage: "/login [provider]", description: "Save a provider's API key to auth.json and start using it", aliases: []string{"auth"}}, commandLogin},
+		{slashCommand{name: "model", usage: "/model [name|list]", description: "Pick the model, or switch to one by name"}, commandModel},
+		{slashCommand{name: "resume", usage: "/resume", description: "Swap back to the previous conversation"}, commandResume},
+		{slashCommand{name: "retry", usage: "/retry", description: "Send the last prompt again"}, commandRetry},
+		{slashCommand{name: "skill", usage: "/skill <name> [request]", description: "Load a skill and send the request with it"}, commandSkill},
+		{slashCommand{name: "skills", usage: "/skills", description: "List the skills goat can load"}, commandSkills},
+		{slashCommand{name: "status", usage: "/status", description: "Show the model, providers, context size and settings"}, commandStatus},
+		{slashCommand{name: "theme", usage: "/theme [name]", description: "Pick the theme, or switch to a built-in one such as one-dark (saved in config.json)"}, commandTheme},
+		{slashCommand{name: "tools", usage: "/tools", description: "List available tools"}, commandTools},
+		{slashCommand{name: "undo", usage: "/undo [preview|skip]", description: "Undo the latest file change (/undo skip gives up on one that cannot be restored)"}, commandUndo},
+		{slashCommand{name: "verify", usage: "/verify [command|run|off]", description: "Show or set the command goat runs to check a turn's changes (saved in config.json)"}, commandVerify},
 	}
 
 	commands = map[string]*cliCommand{}
 	commandAliases = map[string]string{}
 	for _, cmd := range list {
 		commands[cmd.name] = cmd
+		slashCommands[cmd.name] = cmd.slashCommand
 		for _, alias := range cmd.aliases {
 			commandAliases[alias] = cmd.name
 		}
@@ -134,7 +133,7 @@ func commandHelp(ctx context.Context, c *config, args []string) error {
 	}
 	fmt.Println(paragraph("Type a request and press Enter; anything that is not a command goes to the agent. Start a line with ! to run it in the shell instead, such as !git status; its output goes to the agent with your next message. Ctrl-C interrupts a turn. While a turn runs you can keep typing: text steers it, /agents, ctrl-g, /help, /ps, /tools, /output, /status, /history, /diff and /plan run at its next pause, and other commands wait for it to end."))
 	fmt.Println()
-	fmt.Println(renderHelpTable(commands))
+	fmt.Println(renderHelpTable())
 	if style.Enabled() {
 		fmt.Println(style.Strong.Render("Keys"))
 		fmt.Println(strings.Join(renderShortcuts(width), "\n"))
@@ -342,7 +341,7 @@ func effortOptions(c *config) []selectOption {
 
 func commandEffort(ctx context.Context, c *config, args []string) error {
 	if len(args) == 0 {
-		chosen, err := selectOptionInteractive(ctx, c, "Reasoning effort for "+c.model.String(), effortOptions(c))
+		chosen, err := selectOptionInteractive(ctx, c.keys(), "Reasoning effort for "+c.model.String(), effortOptions(c))
 		switch {
 		case errors.Is(err, errSelectorUnavailable):
 		case err != nil:
@@ -738,7 +737,7 @@ func pickModelInteractive(ctx context.Context, c *config, choices []provider.Mod
 	if offerMore {
 		options = append(options, selectOption{label: moreModelsLabel, hint: "asks each provider for its list"})
 	}
-	chosen, err := selectOptionInteractive(ctx, c, "Switch model", options)
+	chosen, err := selectOptionInteractive(ctx, c.keys(), "Switch model", options)
 	if err != nil || chosen < 0 {
 		return provider.Model{}, err
 	}

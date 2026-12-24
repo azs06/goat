@@ -94,7 +94,7 @@ func commandLogin(ctx context.Context, c *config, args []string) error {
 		}
 	}
 
-	key, err := readSecret(ctx, c, label+" API key (hidden; Enter saves, Esc cancels): ")
+	key, err := readSecret(ctx, c.input, label+" API key (hidden; Enter saves, Esc cancels): ")
 	if errors.Is(err, errSecretCancelled) || err == nil && key == "" {
 		fmt.Println(formatNotice("Nothing saved."))
 		return nil
@@ -162,7 +162,7 @@ func pickLoginProvider(ctx context.Context, c *config) (string, error) {
 		}
 		options = append(options, selectOption{label: provider.Label(name), hint: hint, group: loginGroup(name), current: name == c.model.Provider})
 	}
-	chosen, err := selectOptionInteractive(ctx, c, "Log in to a provider", options)
+	chosen, err := selectOptionInteractive(ctx, c.keys(), "Log in to a provider", options)
 	if !errors.Is(err, errSelectorUnavailable) {
 		if err != nil || chosen < 0 {
 			return "", err
@@ -203,7 +203,7 @@ func pickLoginMethod(ctx context.Context, c *config, name string) (bool, error) 
 		{label: "API key", hint: "paste a key from " + label + "'s console"},
 		{label: "Sign in with your " + account, hint: "not available yet", disabled: true},
 	}
-	chosen, err := selectOptionInteractive(ctx, c, "Sign in to "+label+" with", options)
+	chosen, err := selectOptionInteractive(ctx, c.keys(), "Sign in to "+label+" with", options)
 	if errors.Is(err, errSelectorUnavailable) {
 		fmt.Println(style.Muted.Render("Signing in with an API key; signing in with your " + account + " is not available yet."))
 		return true, nil
@@ -231,7 +231,7 @@ var secretDrainWait = 50 * time.Millisecond
 
 // readSecret reads a line without showing it, such as an API key. It needs a terminal
 // whose echo goat can turn off; elsewhere it refuses rather than show the key.
-func readSecret(ctx context.Context, c *config, prompt string) (string, error) {
+func readSecret(ctx context.Context, keys *lineReader, prompt string) (string, error) {
 	resume := suspendInputGuard()
 	defer resume()
 	restore, err := terminal.EnterCbreak()
@@ -250,8 +250,8 @@ func readSecret(ctx context.Context, c *config, prompt string) (string, error) {
 		}
 	}
 	show(0)
-	secret, err := collectSecret(ctx, c.input.readKey, show)
-	if err == nil && drainInput(ctx, c.input.readKey, secretDrainWait) {
+	secret, err := collectSecret(ctx, keys.readKey, show)
+	if err == nil && drainInput(ctx, keys.readKey, secretDrainWait) {
 		// More lines came right behind the first: a paste without bracketed paste.
 		err = errSecretLines
 	}

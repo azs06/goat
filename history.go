@@ -94,16 +94,22 @@ var historyCache struct {
 }
 
 // warnFunc reports a problem that does not fail the operation. Main warns on the
-// terminal with warnf; a subagent's turn passes one that keeps the warning in its
-// events (turnOptions.warnf), since only main may write to the terminal.
+// terminal with historyWarnf; a subagent's turn passes one that keeps the warning in
+// its events (turnOptions.warnf), since only main may write to the terminal.
 type warnFunc func(format string, args ...any)
+
+// historyWarnf is how the functions only main calls warn. The CLI replaces it to route
+// warnings through its own styling.
+var historyWarnf warnFunc = func(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "[warn] "+format+"\n", args...)
+}
 
 // loadConversationHistoryEntries skips lines it cannot decode, such as a line cut short
 // by a crash, so one bad line does not make the whole history unreadable. The returned
 // slice must not be modified. It warns on the terminal, so only main calls it; turns
 // call loadHistoryEntries with their own warning.
 func loadConversationHistoryEntries() ([]historyEntry, error) {
-	return loadHistoryEntries(warnf)
+	return loadHistoryEntries(historyWarnf)
 }
 
 // loadHistoryEntries is loadConversationHistoryEntries reporting skipped lines to warn.
@@ -241,7 +247,7 @@ var historyAppendMu sync.Mutex
 // recordHistory appends entry, warning on the terminal when it cannot; only main calls
 // it. A turn records through turnOptions.record, which warns its own way.
 func recordHistory(entry historyEntry) {
-	recordHistoryWarn(entry, warnf)
+	recordHistoryWarn(entry, historyWarnf)
 }
 
 // recordHistoryWarn appends entry, reporting a failure to warn.
@@ -258,7 +264,7 @@ func recordToolOutputNumbered(entry historyEntry, warn warnFunc) (n int, ok bool
 	historyAppendMu.Lock()
 	defer historyAppendMu.Unlock()
 	recordHistoryLocked(entry, warn)
-	return latestToolOutputNumberWarn(warn)
+	return latestToolOutputNumber(warn)
 }
 
 // recordHistoryLocked appends entry; the caller holds historyAppendMu.

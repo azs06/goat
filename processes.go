@@ -59,7 +59,7 @@ func commandProcesses(ctx context.Context, c *config, args []string) error {
 	if len(groups) > 1 {
 		options = append(options, selectOption{label: "Stop all", hint: plural(len(groups), "command")})
 	}
-	chosen, err := selectOptionInteractive(ctx, c, "Running in the background "+style.Glyphs().Dot+" Enter stops one, Esc keeps them", options)
+	chosen, err := selectOptionInteractive(ctx, c.keys(), "Running in the background "+style.Glyphs().Dot+" Enter stops one, Esc keeps them", options)
 	switch {
 	case errors.Is(err, errSelectorUnavailable):
 		printProcessGroups(groups)

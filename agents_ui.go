@@ -21,6 +21,10 @@ import (
 // rest of goat it reads stdin through one reader at a time: the attach view takes its
 // lines from the key capture of the command it runs in, the same queue a turn uses.
 
+func init() {
+	liveFooterParts = func(parts []string) []string { return withAgentsPart(parts, agentsFooterPart()) }
+}
+
 // agentsFooterPart is the footer's subagents badge, such as "2 agents running · 1 needs
 // approval (/agents)", or "" when none runs. It only counts, so it is cheap enough for
 // every redraw of the frame under the spinner.
@@ -232,7 +236,7 @@ func commandAgents(ctx context.Context, c *config, args []string) error {
 			return nil
 		}
 		options, ids := agentPickerOptions(infos, time.Now())
-		chosen, err := selectOptionInteractive(ctx, c, "Subagents", options)
+		chosen, err := selectOptionInteractive(ctx, c.keys(), "Subagents", options)
 		switch {
 		case errors.Is(err, errSelectorUnavailable):
 			fmt.Println(renderAgentsTable(infos, time.Now()))
@@ -254,7 +258,7 @@ func commandAgents(ctx context.Context, c *config, args []string) error {
 		if err != nil {
 			return err
 		}
-		return showLong(ctx, c, text)
+		return showLong(ctx, c.keys(), text)
 	case "stop":
 		if len(args) != 2 {
 			return errors.New("use /agents stop <id> or /agents stop all")
@@ -283,7 +287,7 @@ func (h *agentHost) attachOrLog(ctx context.Context, c *config, id string) error
 		if err != nil {
 			return err
 		}
-		return showLong(ctx, c, text)
+		return showLong(ctx, c.keys(), text)
 	}
 	return err
 }
@@ -583,13 +587,6 @@ func (h *agentHost) showAttached(a *subagent.Agent, ring *subagent.EventRing, cu
 		}
 	}
 	relabelSpinner(attachLabel(a))
-}
-
-// setQueueHint sets the hint on the empty input line under the spinner.
-func setQueueHint(hint string) {
-	turnQueue.mu.Lock()
-	defer turnQueue.mu.Unlock()
-	turnQueue.emptyHint = hint
 }
 
 // attachLine handles one line typed in the attach view: text goes to the agent, /back

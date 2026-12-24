@@ -30,9 +30,6 @@ import (
 // "verify", which maps workspaces to commands. Never from the workspace itself, so a
 // cloned repository cannot get a command run without the user's approval.
 
-// verifyToolName is the name the verify run is shown and recorded under, like a tool's.
-const verifyToolName = "verify"
-
 // maxVerifyRuns is how often one turn runs the verify command before goat stops and
 // leaves the failure to the user.
 const maxVerifyRuns = 3
@@ -169,15 +166,11 @@ func verifyTimeout() time.Duration {
 // changesWorkspace reports whether a tool call may have changed the workspace: anything
 // but a read-only tool or a preview. run_bash and run_code always count: they take no
 // preview, so a "preview" argument given to them is ignored and the command still runs.
-func changesWorkspace(call provider.ToolCall) bool {
-	return changesWorkspaceWith(call, nil)
-}
-
-// changesWorkspaceWith is changesWorkspace for a turn whose subagents' modes modeOf
-// knows. Only a general subagent can change anything: spawning one counts, and so does
-// a message to one, which starts or steers its work. Without modeOf a message counts
-// for nothing, since there is no agent to send it to.
-func changesWorkspaceWith(call provider.ToolCall, modeOf func(id string) (string, bool)) bool {
+//
+// Only a general subagent can change anything: spawning one counts, and so does a
+// message to one, which starts or steers its work. modeOf gives a subagent's mode;
+// without it a message counts for nothing, since there is no agent to send it to.
+func changesWorkspace(call provider.ToolCall, modeOf func(id string) (string, bool)) bool {
 	switch call.Name {
 	case tools.SpawnAgent:
 		var args struct {

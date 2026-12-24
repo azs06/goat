@@ -32,6 +32,8 @@ import (
 // agents. Every other command waits for the turn to end.
 var midTurnCommands = map[string]bool{"agents": true, "help": true, "ps": true, "tools": true, "output": true, "status": true, "history": true, "diff": true, "plan": true}
 
+func init() { runsAtPause = isMidTurnCommand }
+
 // isMidTurnCommand reports whether line is a slash command of midTurnCommands. A bare
 // word such as "help" stays text for the model.
 func isMidTurnCommand(line string) bool {

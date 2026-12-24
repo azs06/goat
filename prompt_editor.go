@@ -5,7 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -30,6 +31,31 @@ type completion struct {
 	cursor int
 }
 
+// slashCommand is a command as the prompt's menu and /help show it.
+type slashCommand struct {
+	name        string
+	usage       string
+	description string
+	aliases     []string
+}
+
+// slashCommands are goat's commands by name. The command table fills it in, since
+// running a command needs all of goat (commands.go).
+var slashCommands = map[string]slashCommand{}
+
+// findSlashCommand returns the command a name or an alias stands for.
+func findSlashCommand(name string) (slashCommand, bool) {
+	if cmd, ok := slashCommands[name]; ok {
+		return cmd, true
+	}
+	for _, cmd := range slashCommands {
+		if slices.Contains(cmd.aliases, name) {
+			return cmd, true
+		}
+	}
+	return slashCommand{}, false
+}
+
 // argumentCompletions, when set, offers values for a command's first argument, such as
 // the effort levels after "/effort ". It returns nil for commands without suggestions.
 var argumentCompletions func(command, partial string) []completion
@@ -43,7 +69,7 @@ func commandCompletions(text string) []completion {
 		return nil
 	}
 	if name, partial, found := strings.Cut(text[1:], " "); found {
-		cmd, ok := findCommand(strings.ToLower(name))
+		cmd, ok := findSlashCommand(strings.ToLower(name))
 		if !ok || argumentCompletions == nil || strings.ContainsFunc(partial, unicode.IsSpace) {
 			return nil
 		}
@@ -54,28 +80,23 @@ func commandCompletions(text string) []completion {
 	}
 	prefix := strings.ToLower(text[1:])
 
-	names := make([]string, 0, len(commands))
-	for name := range commands {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	aliased := map[string]string{}
 	var matches []completion
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(slashCommands)) {
+		cmd := slashCommands[name]
+		for _, alias := range cmd.aliases {
+			aliased[alias] = name
+		}
 		if strings.HasPrefix(name, prefix) {
-			matches = append(matches, completion{display: "/" + name, description: commands[name].description, text: "/" + name})
+			matches = append(matches, completion{display: "/" + name, description: cmd.description, text: "/" + name})
 		}
 	}
 	if prefix == "" {
 		return matches
 	}
 
-	aliases := make([]string, 0, len(commandAliases))
-	for alias := range commandAliases {
-		aliases = append(aliases, alias)
-	}
-	sort.Strings(aliases)
-	for _, alias := range aliases {
-		target := commandAliases[alias]
+	for _, alias := range slices.Sorted(maps.Keys(aliased)) {
+		target := aliased[alias]
 		if strings.HasPrefix(alias, prefix) && !strings.HasPrefix(target, prefix) {
 			matches = append(matches, completion{display: "/" + alias, description: "Same as /" + target, text: "/" + alias})
 		}
@@ -372,7 +393,7 @@ func (e *promptEditor) handleKey(key string) (done bool, err error) {
 			return false, nil
 		}
 		if items := e.completions(); len(items) > 0 {
-			_, exact := findCommand(strings.ToLower(string(e.buf[1:])))
+			_, exact := findSlashCommand(strings.ToLower(string(e.buf[1:])))
 			// "/effort " with nothing after the space runs /effort itself, which asks.
 			bareArgument := items[0].argument && strings.HasSuffix(string(e.buf), " ")
 			if !exact && !bareArgument {

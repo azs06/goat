@@ -166,7 +166,7 @@ func TestRecordToolOutputNumberedIsUniqueUnderConcurrency(t *testing.T) {
 					return
 				}
 				// The number names this goroutine's output.
-				if _, content, err := toolOutputByNumber(n); err != nil || content != response {
+				if _, content, err := toolOutputs(warnf)(n); err != nil || content != response {
 					t.Errorf("output %d: got %q %v, want %q", n, content, err, response)
 				}
 				numbers <- n
@@ -192,13 +192,13 @@ func TestRecordToolOutputNumberedIsUniqueUnderConcurrency(t *testing.T) {
 
 func TestInputWaitCountsAgainstTheTurn(t *testing.T) {
 	var waited atomic.Int64
-	addInputWait(turnOptions{inputWait: &waited}, time.Second)
+	waited.Add(int64(time.Second))
 	if got := inputWaited(&waited); got != time.Second {
 		t.Fatalf("got %s", got)
 	}
 	before := inputWaited(nil)
-	t.Cleanup(func() { addInputWait(turnOptions{}, -time.Second) })
-	addInputWait(turnOptions{}, time.Second)
+	t.Cleanup(func() { inputWaitTotal.Add(-int64(time.Second)) })
+	inputWaitTotal.Add(int64(time.Second))
 	if got := inputWaited(nil) - before; got != time.Second {
 		t.Fatalf("the global counter grew by %s", got)
 	}

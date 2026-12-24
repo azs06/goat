@@ -698,21 +698,13 @@ func (h *agentHost) Stop(id string) (string, error) {
 	return fmt.Sprintf("Stopped %s (%s); it is %s.", id, a.Label, a.State()), nil
 }
 
-// agentMode is the mode of a live agent, for changesWorkspaceWith.
+// agentMode is the mode of a live agent, for turnOptions.agentMode.
 func (h *agentHost) agentMode(id string) (string, bool) {
 	a, err := h.m.Get(id)
 	if err != nil {
 		return "", false
 	}
 	return a.Mode, true
-}
-
-// agentModeLookup is host's agentMode, or nil when it has none.
-func agentModeLookup(host tools.AgentHost) func(id string) (string, bool) {
-	if h, ok := host.(*agentHost); ok && h != nil {
-		return h.agentMode
-	}
-	return nil
 }
 
 var _ tools.AgentHost = (*agentHost)(nil)

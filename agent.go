@@ -117,6 +117,8 @@ type turnOptions struct {
 	takeNotices func() string
 	// agents runs the subagent tools; only the top-level agent has it.
 	agents tools.AgentHost
+	// agentMode, when set, is the mode of one of those subagents, by id.
+	agentMode func(id string) (string, bool)
 	// subagent is set for a subagent's turn: it gets the subagent prompt, no subagent
 	// tools, and cannot undo.
 	subagent bool
@@ -158,15 +160,6 @@ func inputWaited(counter *atomic.Int64) time.Duration {
 		return time.Duration(counter.Load())
 	}
 	return time.Duration(inputWaitTotal.Load())
-}
-
-// addInputWait counts d of waiting on the user against the turn.
-func addInputWait(opts turnOptions, d time.Duration) {
-	if opts.inputWait != nil {
-		opts.inputWait.Add(int64(d))
-		return
-	}
-	inputWaitTotal.Add(int64(d))
 }
 
 func sleepWithContext(ctx context.Context, delay time.Duration) error {
@@ -342,12 +335,12 @@ func toolRenderWidth() int {
 	return terminalWidth()
 }
 
-// logToolCallStart prints the "● Name(args)" header for a tool call. The leading blank
-// line separates it from the assistant text or tool block before it.
 // activityOut is where tool calls are shown. A -p run sends them to stderr, so stdout
 // holds only the reply.
 var activityOut io.Writer = os.Stdout
 
+// logToolCallStart prints the "● Name(args)" header for a tool call. The leading blank
+// line separates it from the assistant text or tool block before it.
 func logToolCallStart(toolCall provider.ToolCall) {
 	fmt.Fprint(activityOut, "\n"+renderToolHeader(toolCall, toolRenderWidth())+"\n")
 }
@@ -398,7 +391,7 @@ func runToolCalls(ctx context.Context, providerName string, opts turnOptions, re
 		if opts.livePlanMode != nil {
 			planMode = opts.livePlanMode()
 		}
-		toolOpts := tools.Options{PlanMode: planMode, LivePlanMode: opts.livePlanMode, CodeMode: opts.codeMode, ApproveBash: opts.approveBash, CallID: toolCall.ID, Outputs: toolOutputsWarning(opts.warnf), Agents: opts.agents, Subagent: opts.subagent}
+		toolOpts := tools.Options{PlanMode: planMode, LivePlanMode: opts.livePlanMode, CodeMode: opts.codeMode, ApproveBash: opts.approveBash, CallID: toolCall.ID, Outputs: toolOutputs(opts.warnf), Agents: opts.agents, Subagent: opts.subagent}
 		var shown []provider.Image
 		toolOpts.Vision = opts.vision
 		toolOpts.AttachImage = func(img provider.Image) { shown = append(shown, img) }
@@ -443,6 +436,18 @@ func runToolCalls(ctx context.Context, providerName string, opts turnOptions, re
 	}
 
 	return results
+}
+
+// toolOutputs is where read_output finds the outputs of earlier calls: the history,
+// by number. Problems reading it are reported to warn.
+func toolOutputs(warn warnFunc) tools.OutputSource {
+	return func(n int) (string, string, error) {
+		run, err := toolOutputNumbered(n, warn)
+		if err != nil {
+			return "", "", err
+		}
+		return toolTitle(run.call.ToolName, run.call.Arguments), run.output.Content, nil
+	}
 }
 
 // notRunResults answers tool calls that must not run, so the conversation stays valid.
@@ -570,7 +575,7 @@ func sendPromptStream(ctx context.Context, p provider.Provider, prompt string, c
 		case provider.StopToolUse:
 			results = runToolCalls(ctx, providerName, opts, resp)
 			for _, call := range resp.ToolCalls {
-				verified.changed = verified.changed || changesWorkspaceWith(call, agentModeLookup(opts.agents))
+				verified.changed = verified.changed || changesWorkspace(call, opts.agentMode)
 			}
 			if opts.serveAgents != nil {
 				opts.serveAgents(ctx)

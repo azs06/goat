@@ -81,29 +81,29 @@ func TestToolOutputsAreNumberedFromTheStartOfTheHistory(t *testing.T) {
 	previous := activeConversationID
 	t.Cleanup(func() { activeConversationID = previous })
 	activeConversationID = "c-first"
-	if _, ok := latestToolOutputNumber(); ok {
+	if _, ok := latestToolOutputNumber(warnf); ok {
 		t.Fatal("expected no outputs in a new workspace")
 	}
 	for i, content := range []string{"first", "second"} {
 		recordHistory(historyEntry{Type: "tool_call", ToolName: "read_file", Arguments: `{"path":"a.txt"}`, ResponseID: fmt.Sprint("r", i)})
 		recordHistory(historyEntry{Type: "tool_output", ToolName: "read_file", Content: content, ResponseID: fmt.Sprint("r", i), Status: "ok"})
 	}
-	if n, ok := latestToolOutputNumber(); !ok || n != 2 {
+	if n, ok := latestToolOutputNumber(warnf); !ok || n != 2 {
 		t.Fatalf("got %d, %v", n, ok)
 	}
 	// A new conversation, as compaction starts, goes on from the same numbers.
 	activeConversationID = "c-second"
 	recordHistory(historyEntry{Type: "tool_call", ToolName: "read_file", Arguments: `{"path":"b.txt"}`, ResponseID: "r0"})
 	recordHistory(historyEntry{Type: "tool_output", ToolName: "read_file", Content: "third", ResponseID: "r0", Status: "ok"})
-	if n, ok := latestToolOutputNumber(); !ok || n != 3 {
+	if n, ok := latestToolOutputNumber(warnf); !ok || n != 3 {
 		t.Fatalf("got %d, %v", n, ok)
 	}
 	for n, want := range map[int]string{1: "first", 2: "second", 3: "third"} {
-		if _, content, err := toolOutputByNumber(n); err != nil || content != want {
+		if _, content, err := toolOutputs(warnf)(n); err != nil || content != want {
 			t.Errorf("output %d: got %q %v, want %q", n, content, err, want)
 		}
 	}
-	if _, _, err := toolOutputByNumber(4); err == nil || !strings.Contains(err.Error(), "there is no output 4; the latest is 3") {
+	if _, _, err := toolOutputs(warnf)(4); err == nil || !strings.Contains(err.Error(), "there is no output 4; the latest is 3") {
 		t.Fatalf("got %v", err)
 	}
 }

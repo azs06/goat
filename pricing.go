@@ -71,11 +71,11 @@ func priceFor(model string) (modelPrice, bool) {
 	userPrices.once.Do(func() {
 		if data, err := os.ReadFile(userPricesPath()); err == nil {
 			if err := json.Unmarshal(data, &userPrices.prices); err != nil {
-				warnf("ignoring %s: %v", userPricesPath(), err)
+				historyWarnf("ignoring %s: %v", userPricesPath(), err)
 			}
 			for id, price := range userPrices.prices {
 				if price.Long != nil && price.LongAbove <= 0 && provider.KnownLimits(id).PriceStep <= 0 {
-					warnf("%s: %q has a long price but no long_above, and goat knows no price step for it; its long price is not used", userPricesPath(), id)
+					historyWarnf("%s: %q has a long price but no long_above, and goat knows no price step for it; its long price is not used", userPricesPath(), id)
 				}
 			}
 		}

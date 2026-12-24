@@ -106,7 +106,7 @@ func commandTheme(ctx context.Context, c *config, args []string) error {
 	}
 
 	options, values := themeOptions()
-	chosen, err := selectOptionInteractive(ctx, c, "Theme", options)
+	chosen, err := selectOptionInteractive(ctx, c.keys(), "Theme", options)
 	switch {
 	case errors.Is(err, errSelectorUnavailable):
 		return reloadTheme()

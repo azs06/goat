@@ -731,7 +731,7 @@ func TestChangesWorkspaceForSubagentTools(t *testing.T) {
 		{tools.AgentStatus, `{}`, false},
 		{tools.WaitAgents, `{}`, false},
 	} {
-		if got := changesWorkspaceWith(provider.ToolCall{Name: test.name, Arguments: test.args}, modeOf); got != test.want {
+		if got := changesWorkspace(provider.ToolCall{Name: test.name, Arguments: test.args}, modeOf); got != test.want {
 			t.Errorf("%s %s: got %v, want %v", test.name, test.args, got, test.want)
 		}
 	}
