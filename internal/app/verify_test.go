@@ -113,7 +113,7 @@ func TestVerifyRunsTheRealCommandAfterAChange(t *testing.T) {
 		{ID: "w2", Stop: provider.StopToolUse, ToolCalls: []provider.ToolCall{{ID: "c2", Name: "write_file", Arguments: `{"path": "out.txt", "content": "fixed"}`}}},
 		{ID: "d2", Stop: provider.StopEndTurn, Text: "Fixed it."},
 	}}
-	cfg := seamConfig(t, fake)
+	cfg := newTestConfig(t, fake)
 	chdirForTest(t, workDir)
 	out := captureActivity(t, func() {
 		if err := runPrompt(context.Background(), cfg, "write out.txt"); err != nil {
@@ -226,4 +226,10 @@ func TestVerifyFailureOutlastsARecovery(t *testing.T) {
 	if runs() != 1 {
 		t.Fatalf("nothing changed after the failure, so it should not run again; got %d runs", runs())
 	}
+}
+
+// captureActivity is testutil.CaptureStdout with tool calls and verify runs included.
+func captureActivity(t *testing.T, fn func()) string {
+	t.Helper()
+	return testutil.CaptureStdout(t, fn, &ui.ActivityOut)
 }

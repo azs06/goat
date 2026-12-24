@@ -19,7 +19,7 @@ func TestShellEscapeRunsAndGoesWithTheNextMessage(t *testing.T) {
 		testutil.NewSSE("msg_1").Text("Seen it.").Stop("end_turn", ""),
 		testutil.NewSSE("msg_2").Text("Again.").Stop("end_turn", ""),
 	)
-	cfg := seamConfig(t, fake.Provider(true))
+	cfg := newTestConfig(t, fake.Provider(true))
 	testutil.WithColor(t, false)
 	cfg.interactive = true
 	sessionSaver = func(string, history.Session) error { return nil }
@@ -64,7 +64,7 @@ func TestShellEscapeRunsAndGoesWithTheNextMessage(t *testing.T) {
 }
 
 func TestShellEscapeNeedsATerminalOrAutoApproval(t *testing.T) {
-	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
+	cfg := newTestConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	if err := handleInput(cfg, "!echo nope"); err == nil || !strings.Contains(err.Error(), "-y") {
 		t.Fatalf("expected piped ! to be refused, got %v", err)
 	}
@@ -84,7 +84,7 @@ func TestShellEscapeNeedsATerminalOrAutoApproval(t *testing.T) {
 
 func TestOneShotPromptIsNeverAShellCommand(t *testing.T) {
 	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("ok").Stop("end_turn", ""))
-	cfg := seamConfig(t, fake.Provider(true))
+	cfg := newTestConfig(t, fake.Provider(true))
 	cfg.oneShot = true
 	cfg.approver.AutoApprove.Store(true)
 	sessionSaver = func(string, history.Session) error { return nil }
@@ -100,7 +100,7 @@ func TestOneShotPromptIsNeverAShellCommand(t *testing.T) {
 }
 
 func TestShellEscapeStopsOnCtrlC(t *testing.T) {
-	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
+	cfg := newTestConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	testutil.WithColor(t, false)
 	cfg.interactive = true
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -121,7 +121,7 @@ func TestShellOutputIsNotSentTwiceAfterAStoppedReply(t *testing.T) {
 		testutil.NewSSE("msg_1").Text("Cut off").Stop("max_tokens", ""),
 		testutil.NewSSE("msg_2").Text("ok").Stop("end_turn", ""),
 	)
-	cfg := seamConfig(t, fake.Provider(true))
+	cfg := newTestConfig(t, fake.Provider(true))
 	testutil.WithColor(t, false)
 	cfg.interactive = true
 	sessionSaver = func(string, history.Session) error { return nil }
@@ -142,7 +142,7 @@ func TestShellOutputIsNotSentTwiceAfterAStoppedReply(t *testing.T) {
 
 func TestShellEscapeRunsOnlyItsFirstLine(t *testing.T) {
 	ui.ResetQueueForTest(t)
-	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
+	cfg := newTestConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	testutil.WithColor(t, false)
 	cfg.interactive = true
 	// A queue put back after Ctrl-C: a shell command, then a message for the model.
@@ -166,7 +166,7 @@ func TestShellEscapeRunsOnlyItsFirstLine(t *testing.T) {
 }
 
 func TestTurnFooterKeepsWaitingShellOutputUntilAPromptSendsIt(t *testing.T) {
-	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
+	cfg := newTestConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	cfg.pendingShell = []string{"output"}
 	pending := pendingShellFooterPart(cfg)
 	if !slices.Contains(turnFooterParts(cfg, false), pending) || slices.Contains(turnFooterParts(cfg, true), pending) {

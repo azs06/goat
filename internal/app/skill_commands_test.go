@@ -24,7 +24,7 @@ func writeTestSkill(t *testing.T, dir, name, frontmatter, body string) {
 }
 
 func TestFirstMessageListsTheSkills(t *testing.T) {
-	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
+	cfg := newTestConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
 	writeTestSkill(t, filepath.Join(config, "goat", "skills"), "deploy", "description: The user's deploy steps.\n", "")
@@ -58,7 +58,7 @@ func TestFirstMessageListsTheSkills(t *testing.T) {
 
 func TestSkillCommandSendsTheSkill(t *testing.T) {
 	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("Done.").Stop("end_turn", ""))
-	cfg := seamConfig(t, fake.Provider(true))
+	cfg := newTestConfig(t, fake.Provider(true))
 	sessionSaver = func(string, history.Session) error { return nil }
 	t.Cleanup(func() { sessionSaver = history.WriteSession })
 	writeTestSkill(t, filepath.Join(".agents", "skills"), "manual", "description: Only by hand.\ndisable-model-invocation: true\n", "Step one: say SKILL-BODY.")

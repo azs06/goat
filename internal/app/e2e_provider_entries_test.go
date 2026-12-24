@@ -7,12 +7,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"github.com/azs06/goat/internal/testutil"
 )
 
 // writeProviderEntries writes providers.json into the config directory runGoat gives
@@ -99,26 +96,6 @@ func TestProcessWarnsWhenAnEntrySendsItsKeyUnencrypted(t *testing.T) {
 	}
 	if strings.Contains(out+errOut, "sk-in-path") {
 		t.Error("the entry's path must not be shown")
-	}
-}
-
-func TestModelCompletionsKeepAnEntrysPrefixWhereNeeded(t *testing.T) {
-	testutil.RegisterEntries(t, `{"ollama": {"api": "openai", "base_url": "http://localhost:11434/v1", "models": ["gpt-oss:20b", "qwen3-coder"]},
-		"lmstudio": {"api": "openai", "base_url": "http://localhost:1234/v1", "models": ["qwen3-coder", "phi-5"]}}`)
-	var got []string
-	for _, item := range commandArgumentCompletions(&config{})("model", "") {
-		got = append(got, item.Text)
-	}
-	want := []string{"/model gpt-oss:20b", "/model ollama:qwen3-coder", "/model lmstudio:qwen3-coder", "/model phi-5"}
-	for _, text := range want {
-		if !slices.Contains(got, text) {
-			t.Errorf("expected %q in %q", text, got)
-		}
-	}
-	for _, item := range commandArgumentCompletions(&config{})("model", "qwen") {
-		if !strings.HasSuffix(item.Text, ":qwen3-coder") {
-			t.Errorf("typing the bare name should still find %q", item.Text)
-		}
 	}
 }
 

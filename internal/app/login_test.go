@@ -20,14 +20,6 @@ import (
 	"github.com/azs06/goat/internal/ui"
 )
 
-// settingsTest gives a test its own config directory, with no settings loaded, and
-// returns goat's directory in it.
-func settingsTest(t *testing.T) string {
-	t.Helper()
-	t.Cleanup(settings.Reset())
-	return testutil.ConfigHome(t)
-}
-
 // loadSettings reads the settings files as startup does.
 func loadSettings(t *testing.T) []string {
 	t.Helper()

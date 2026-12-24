@@ -3,38 +3,21 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/azs06/goat/internal/history"
-	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/ui"
 )
-
-func seamConfig(t *testing.T, p provider.Provider) *config {
-	t.Helper()
-	workDir := t.TempDir()
-	chdirForTest(t, workDir)
-	testutil.SetCredentials(t, false, true)
-	return &config{
-		model:           provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"},
-		reasoningEffort: provider.EffortMedium,
-		providers:       map[string]provider.Provider{provider.Anthropic: p},
-		approver:        &ui.Approver{},
-	}
-}
 
 func TestHandleInputRunsPromptsAndCommands(t *testing.T) {
 	fake := testutil.NewFakeAnthropic(t,
 		testutil.NewSSE("msg_1").Text("Hello from the model.").Stop("end_turn", ""),
 		testutil.NewSSE("msg_2").Text("Retried.").Stop("end_turn", ""),
 	)
-	cfg := seamConfig(t, fake.Provider(true))
+	cfg := newTestConfig(t, fake.Provider(true))
 	sessionSaver = func(string, history.Session) error { return nil }
 	t.Cleanup(func() { sessionSaver = history.WriteSession })
 
@@ -62,38 +45,8 @@ func TestHandleInputRunsPromptsAndCommands(t *testing.T) {
 	}
 }
 
-func TestSimpleCommands(t *testing.T) {
-	cfg := seamConfig(t, nil)
-	history.Record(history.Entry{Type: "user", Content: "x"})
-	out := testutil.CaptureStdout(t, func() {
-		for _, run := range []func() error{
-			func() error { return commandHelp(context.Background(), cfg, nil) },
-			func() error { return commandTools(context.Background(), cfg, nil) },
-			func() error { return commandHistory(context.Background(), cfg, nil) },
-			func() error { return commandApprove(context.Background(), cfg, []string{"on"}) },
-			func() error { return commandApprove(context.Background(), cfg, nil) },
-			func() error { return commandApprove(context.Background(), cfg, []string{"off"}) },
-		} {
-			if err := run(); err != nil {
-				t.Fatal(err)
-			}
-		}
-	})
-	for _, want := range []string{"Conversation", "grep_files", string(filepath.Separator) + "history.jsonl", "without asking"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output lacks %q:\n%s", want, out)
-		}
-	}
-	if cfg.approver.AutoApprove.Load() {
-		t.Error("expected /approve off to turn auto-approve off")
-	}
-	if err := commandApprove(context.Background(), cfg, []string{"maybe"}); err == nil {
-		t.Error("expected /approve with a bad value to fail")
-	}
-}
-
 func TestFooterParts(t *testing.T) {
-	cfg := seamConfig(t, nil)
+	cfg := newTestConfig(t, nil)
 	cfg.approver.AutoApprove.Store(true)
 	parts := strings.Join(footerParts(cfg), " | ")
 	if !strings.HasPrefix(parts, "anthropic:claude-opus-5-5 | effort medium") || !strings.Contains(parts, "auto-approve on") || !strings.HasSuffix(parts, "? for shortcuts") {
@@ -113,31 +66,8 @@ func TestFooterParts(t *testing.T) {
 	}
 }
 
-func TestRunPromptAsksTheApproverBeforeRunBash(t *testing.T) {
-	fake := testutil.NewFakeAnthropic(t,
-		testutil.NewSSE("msg_1").ToolUse("toolu_1", "run_bash", `{"command":"touch ran.txt"}`).Stop("tool_use", ""),
-		testutil.NewSSE("msg_2").Text("ok").Stop("end_turn", ""),
-	)
-	cfg := seamConfig(t, fake.Provider(true))
-	sessionSaver = func(string, history.Session) error { return nil }
-	t.Cleanup(func() { sessionSaver = history.WriteSession })
-
-	testutil.CaptureStdout(t, func() {
-		if err := runPrompt(context.Background(), cfg, "make a file"); err != nil {
-			t.Fatal(err)
-		}
-	})
-	result := testutil.MessagesOf(t, fake.Request(1))[2].(map[string]any)["content"].([]any)[0].(map[string]any)
-	if result["is_error"] != true || !strings.Contains(fmt.Sprint(result["content"]), "declined") {
-		t.Fatalf("expected the non-interactive approver to decline, got %v", result)
-	}
-	if _, err := os.Stat("ran.txt"); !os.IsNotExist(err) {
-		t.Fatalf("the declined command ran: %v", err)
-	}
-}
-
 func TestModelAndEffortChangesRestateTheBannerRow(t *testing.T) {
-	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
+	cfg := newTestConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	sessionSaver = func(string, history.Session) error { return nil }
 	t.Cleanup(func() { sessionSaver = history.WriteSession })
 

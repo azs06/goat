@@ -49,7 +49,7 @@ func waitForBackground(t *testing.T, want int) {
 }
 
 func TestProcessesCommandListsAndStopsWhatGoatLeftRunning(t *testing.T) {
-	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
+	cfg := newTestConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
 	testutil.WithColor(t, false)
 	t.Cleanup(func() { workspace.StopAllBackground() })
 

@@ -20,7 +20,7 @@ func TestPromptImagesGoWithTheMessage(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("A gradient.").Stop("end_turn", ""))
-	cfg := seamConfig(t, fake.Provider(true))
+	cfg := newTestConfig(t, fake.Provider(true))
 	sessionSaver = func(string, history.Session) error { return nil }
 	t.Cleanup(func() { sessionSaver = history.WriteSession })
 
@@ -47,7 +47,7 @@ func TestPromptImagesGoWithTheMessage(t *testing.T) {
 }
 
 func TestAttachImageNeedsAModelThatSees(t *testing.T) {
-	cfg := seamConfig(t, nil)
+	cfg := newTestConfig(t, nil)
 	cfg.model = provider.Model{Provider: provider.DeepSeek, ID: "deepseek-v4-pro"}
 	if _, err := attachImage(cfg, testutil.WritePNG(t, "", 4, 4), false); err == nil || !strings.Contains(err.Error(), "cannot see images") {
 		t.Errorf("got %v", err)

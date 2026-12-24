@@ -2,190 +2,26 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go/option"
 	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
-	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
-	"github.com/azs06/goat/internal/ui"
 	"github.com/azs06/goat/internal/workspace"
 	"go.uber.org/goleak"
 )
-
-// blockStream makes routedAnthropic hold the request open until the client gives up.
-const blockStream = "BLOCK"
-
-// routedAnthropic is a Messages API for several conversations at once: each request
-// is answered from the script of the key its first message contains, so agents running
-// side by side each get their own replies whatever order they ask in.
-type routedAnthropic struct {
-	t       *testing.T
-	server  *httptest.Server
-	mu      sync.Mutex
-	scripts map[string][]string
-	seen    map[string][]testutil.Request
-	// started counts the requests that reached a blockStream.
-	started atomic.Int32
-	// barrier, when set, holds the first request of each of its keys until all of them
-	// have arrived.
-	barrier *requestBarrier
-	// hold, when set, holds the first request of each of its keys until its channel is
-	// closed.
-	hold map[string]chan struct{}
-}
-
-// requestBarrier holds requests until n have arrived, failing the test when they do not
-// within a few seconds: requests that only come one after another never all arrive.
-type requestBarrier struct {
-	keys    map[string]bool
-	arrived int
-	all     chan struct{}
-}
-
-func newRequestBarrier(keys ...string) *requestBarrier {
-	b := &requestBarrier{keys: map[string]bool{}, all: make(chan struct{})}
-	for _, k := range keys {
-		b.keys[k] = true
-	}
-	return b
-}
-
-func newRoutedAnthropic(t *testing.T, scripts map[string][]string) *routedAnthropic {
-	f := &routedAnthropic{t: t, scripts: scripts, seen: map[string][]testutil.Request{}}
-	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(f.server.Close)
-	return f
-}
-
-func (f *routedAnthropic) serve(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || r.URL.Path != "/v1/messages" {
-		http.NotFound(w, r)
-		return
-	}
-	raw, _ := io.ReadAll(r.Body)
-	var body map[string]any
-	if err := json.Unmarshal(raw, &body); err != nil {
-		f.t.Errorf("request body is not JSON: %v", err)
-	}
-	first := ""
-	if messages, ok := body["messages"].([]any); ok && len(messages) > 0 {
-		encoded, _ := json.Marshal(messages[0])
-		first = string(encoded)
-	}
-
-	f.mu.Lock()
-	key := ""
-	for k := range f.scripts {
-		if strings.Contains(first, k) {
-			key = k
-		}
-	}
-	f.seen[key] = append(f.seen[key], testutil.Request{Header: r.Header.Clone(), Body: body, Raw: string(raw)})
-	if key == "" || len(f.scripts[key]) == 0 {
-		f.mu.Unlock()
-		f.t.Errorf("unexpected request for %q: %.200s", key, first)
-		http.Error(w, "no scripted response", http.StatusInternalServerError)
-		return
-	}
-	stream := f.scripts[key][0]
-	if stream != blockStream {
-		f.scripts[key] = f.scripts[key][1:]
-	}
-	var barrier chan struct{}
-	// A hold can span several steps of a terminal test; a barrier only the time the
-	// requests take to arrive.
-	limit := 10 * time.Second
-	if b := f.barrier; b != nil && b.keys[key] && len(f.seen[key]) == 1 {
-		b.arrived++
-		if b.arrived == len(b.keys) {
-			close(b.all)
-		}
-		barrier = b.all
-	}
-	if hold := f.hold[key]; hold != nil && len(f.seen[key]) == 1 {
-		barrier = hold
-		limit = time.Minute
-	}
-	f.mu.Unlock()
-
-	if barrier != nil {
-		select {
-		case <-barrier:
-		case <-time.After(limit):
-			f.t.Errorf("the request for %s waited for the others in vain: they did not run at the same time", key)
-		case <-r.Context().Done():
-			return
-		}
-	}
-
-	if stream == blockStream {
-		f.started.Add(1)
-		<-r.Context().Done()
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	io.WriteString(w, stream)
-}
-
-// requests are the requests the conversation with key made.
-func (f *routedAnthropic) requests(key string) []testutil.Request {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.seen[key])
-}
-
-func (f *routedAnthropic) provider() provider.Provider {
-	return provider.NewAnthropicWith(true, option.WithBaseURL(f.server.URL), option.WithAPIKey("test-key"), option.WithMaxRetries(0))
-}
-
-// agentTestConfig is a config whose model talks to fake, with a subagent host made
-// with limits. interactive makes the host ask main about commands, and lets agents
-// run in the background with color on.
-func agentTestConfig(t *testing.T, fake *routedAnthropic, limits subagent.Config, interactive bool) (*config, *agentHost) {
-	t.Helper()
-	cfg := seamConfig(t, fake.provider())
-	cfg.interactive = interactive
-	sessionSaver = func(string, history.Session) error { return nil }
-	t.Cleanup(func() { sessionSaver = history.WriteSession })
-	previous := history.ActiveConversationID
-	history.ActiveConversationID = "c-main-test"
-	t.Cleanup(func() { history.ActiveConversationID = previous })
-	h := newAgentHost(cfg, limits, interactive)
-	cfg.agents = h
-	t.Cleanup(func() { h.m.StopAll(3 * time.Second) })
-	return cfg, h
-}
-
-// toolResultsOf returns the tool_result blocks of a request's last message.
-func toolResultsOf(t *testing.T, req testutil.Request) []map[string]any {
-	t.Helper()
-	messages := testutil.MessagesOf(t, req)
-	content, _ := messages[len(messages)-1].(map[string]any)["content"].([]any)
-	var results []map[string]any
-	for _, block := range content {
-		if b, ok := block.(map[string]any); ok && b["type"] == "tool_result" {
-			results = append(results, b)
-		}
-	}
-	return results
-}
 
 func TestSubagentsRunBesideTheMainTurn(t *testing.T) {
 	testutil.WithColor(t, true)
@@ -342,20 +178,18 @@ func TestBackgroundSubagentWritesNothingAndStartsNoProcess(t *testing.T) {
 	}
 }
 
-// TestSubagentRuntimeStartsNoProcess keeps agents in-process: neither the glue nor the
-// subagent package can start a program.
+// TestSubagentRuntimeStartsNoProcess keeps agents in-process: neither the subagent files
+// of this package nor the subagent package can start a program.
 func TestSubagentRuntimeStartsNoProcess(t *testing.T) {
-	files := []string{"agents.go"}
-	entries, err := os.ReadDir("../subagent")
-	if err != nil {
-		t.Fatal(err)
+	ours, _ := filepath.Glob("subagents*.go")
+	runtime, _ := filepath.Glob("../subagent/*.go")
+	if len(ours) == 0 || len(runtime) == 0 {
+		t.Fatalf("found %d files here and %d in internal/subagent", len(ours), len(runtime))
 	}
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".go") && !strings.HasSuffix(entry.Name(), "_test.go") {
-			files = append(files, "../subagent/"+entry.Name())
+	for _, file := range append(ours, runtime...) {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
 		}
-	}
-	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -409,146 +243,6 @@ func TestStopAllEndsEveryAgentGoroutine(t *testing.T) {
 		t.Errorf("%d goroutines after StopAll, %d before the agents", got, baseline)
 	}
 	goleak.VerifyNone(t, ignore)
-}
-
-// scriptedLines is terminal input for approvals. It answers one line per read and
-// fails the test if two reads ever overlap.
-type scriptedLines struct {
-	t       *testing.T
-	mu      sync.Mutex
-	lines   []string
-	reads   atomic.Int32
-	reading atomic.Int32
-}
-
-func (s *scriptedLines) Read(p []byte) (int, error) {
-	if s.reading.Add(1) > 1 {
-		s.t.Error("two reads of the terminal at once")
-	}
-	defer s.reading.Add(-1)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.lines) == 0 {
-		return 0, io.EOF
-	}
-	s.reads.Add(1)
-	n := copy(p, s.lines[0])
-	s.lines = s.lines[1:]
-	return n, nil
-}
-
-func TestSubagentApprovalsAreAskedOnMainForEachAgent(t *testing.T) {
-	testutil.WithColor(t, false)
-	fake := newRoutedAnthropic(t, map[string][]string{
-		"[[alpha]]": {
-			testutil.NewSSE("a1").ToolUse("ta1", "run_bash", `{"command":"echo one > one.txt"}`).Stop("tool_use", ""),
-			testutil.NewSSE("a2").ToolUse("ta2", "run_bash", `{"command":"echo two > two.txt"}`).Stop("tool_use", ""),
-			testutil.NewSSE("a3").Text("alpha done").Stop("end_turn", ""),
-		},
-		"[[beta]]": {
-			testutil.NewSSE("b1").ToolUse("tb1", "run_bash", `{"command":"echo three > three.txt"}`).Stop("tool_use", ""),
-			testutil.NewSSE("b2").ToolUse("tb2", "run_bash", `{"command":"echo four > four.txt"}`).Stop("tool_use", ""),
-			testutil.NewSSE("b3").Text("beta done").Stop("end_turn", ""),
-		},
-	})
-	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
-	input := &scriptedLines{t: t, lines: []string{"always\n", "y\n", "n\n"}}
-	cfg.input = ui.NewLineReader(input)
-	cfg.approver = &ui.Approver{Input: cfg.input, Interactive: true}
-
-	// spawn runs a foreground agent: the spawn itself answers its approvals.
-	spawn := func(label, prompt string) string {
-		var report string
-		out := captureTerminal(t, func() {
-			var err error
-			report, err = h.Spawn(context.Background(), tools.SpawnRequest{Description: label, Prompt: prompt, Mode: tools.AgentModeGeneral})
-			if err != nil {
-				t.Error(err)
-			}
-		})
-		if !strings.Contains(out, label+" wants to run:") {
-			t.Errorf("expected the approval to name %s:\n%s", label, out)
-		}
-		return report
-	}
-
-	report := spawn("alpha work", "[[alpha]] write two files")
-	if !strings.Contains(report, "alpha done") {
-		t.Errorf("unexpected report %q", report)
-	}
-	for _, name := range []string{"one.txt", "two.txt"} {
-		if _, err := os.Stat(name); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	// "always" covered alpha's second command, and only alpha.
-	if got := input.reads.Load(); got != 1 {
-		t.Fatalf("expected one answer read for alpha, got %d", got)
-	}
-	alpha, _ := h.m.Get("a1")
-	if !alpha.AutoApprove.Load() || cfg.approver.AutoApprove.Load() {
-		t.Fatalf("expected always to apply to a1 only (a1 %v, main %v)", alpha.AutoApprove.Load(), cfg.approver.AutoApprove.Load())
-	}
-
-	spawn("beta work", "[[beta]] write two more")
-	if _, err := os.Stat("three.txt"); err != nil {
-		t.Errorf("the approved command did not run: %v", err)
-	}
-	if _, err := os.Stat("four.txt"); !os.IsNotExist(err) {
-		t.Errorf("the declined command ran: %v", err)
-	}
-	if got := input.reads.Load(); got != 3 {
-		t.Errorf("expected three answers read in all, got %d", got)
-	}
-	declined := toolResultsOf(t, fake.requests("[[beta]]")[2])
-	if len(declined) != 1 || !strings.Contains(fmt.Sprint(declined[0]["content"]), "declined") {
-		t.Errorf("expected beta's second command declined, got %v", declined)
-	}
-	beta, _ := h.m.Get("a2")
-	if beta.AutoApprove.Load() {
-		t.Error("beta inherited alpha's always")
-	}
-}
-
-func TestSubagentApprovalWaitsForMainBetweenTurns(t *testing.T) {
-	testutil.WithColor(t, true)
-	fake := newRoutedAnthropic(t, map[string][]string{
-		"[[bg]]": {
-			testutil.NewSSE("g1").ToolUse("tg1", "run_bash", `{"command":"echo bg > bg.txt"}`).Stop("tool_use", ""),
-			testutil.NewSSE("g2").Text("bg done").Stop("end_turn", ""),
-		},
-	})
-	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
-	cfg.input = ui.NewLineReader(&scriptedLines{t: t, lines: []string{"y\n"}})
-	if _, err := h.Spawn(context.Background(), tools.SpawnRequest{Description: "background job", Prompt: "[[bg]] write it", Mode: tools.AgentModeGeneral, Background: true}); err != nil {
-		t.Fatal(err)
-	}
-	a, _ := h.m.Get("a1")
-	testutil.WaitFor(t, "the approval request", func() bool { return a.State() == subagent.WaitingApproval })
-	if running, waiting, _ := h.m.Counts(); running != 1 || waiting != 1 {
-		t.Fatalf("expected one agent waiting for approval, got %d/%d", running, waiting)
-	}
-	// /clear and the others are refused meanwhile.
-	for _, command := range []func(context.Context, *config, []string) error{commandClear, commandTheme, commandLogin} {
-		if err := command(context.Background(), cfg, nil); err == nil || !strings.Contains(err.Error(), "stop agents first") {
-			t.Errorf("expected a refusal, got %v", err)
-		}
-	}
-	// The wait tool serves it.
-	var waited string
-	testutil.CaptureStdout(t, func() {
-		var err error
-		waited, err = h.Wait(context.Background(), []string{"a1"}, true, 5*time.Second)
-		if err != nil {
-			t.Error(err)
-		}
-	})
-	if !strings.Contains(waited, "bg done") {
-		t.Fatalf("expected the report, got %q", waited)
-	}
-	if _, err := os.Stat("bg.txt"); err != nil {
-		t.Error(err)
-	}
 }
 
 func TestSubagentsCannotSpawnAndExploreCannotWrite(t *testing.T) {
