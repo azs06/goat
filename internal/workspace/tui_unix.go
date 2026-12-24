@@ -225,6 +225,16 @@ func (s *tuiSession) hasExited() bool {
 	}
 }
 
+// waitForExit waits up to tuiExitGrace for the program to exit and reports whether it did.
+func (s *tuiSession) waitForExit(ctx context.Context) bool {
+	select {
+	case <-s.exited:
+	case <-ctx.Done():
+	case <-time.After(tuiExitGrace):
+	}
+	return s.hasExited()
+}
+
 // runSteps takes the steps in order and returns the screens to report: each step's
 // snapshot, then the final screen. It stops at the first step that fails or once the
 // program has exited, and returns why.
@@ -233,13 +243,19 @@ func (s *tuiSession) runSteps(ctx context.Context, steps []TUIStep) (string, err
 	var stepErr error
 	for i, step := range steps {
 		if step.Keys != "" {
+			exited := fmt.Errorf("the program exited before step %d could type %q", i+1, step.Keys)
 			s.settle(ctx)
 			if s.hasExited() {
-				stepErr = fmt.Errorf("the program exited before step %d could type %q", i+1, step.Keys)
+				stepErr = exited
 				break
 			}
 			if err := s.typeKeys(ctx, step.Keys); err != nil {
 				stepErr = fmt.Errorf("step %d: %w", i+1, err)
+				// The terminal refuses keys as soon as the program closes it, which can be
+				// a moment before goat is told that the program exited.
+				if errors.Is(err, syscall.EIO) && s.waitForExit(ctx) {
+					stepErr = exited
+				}
 				break
 			}
 		}
@@ -259,11 +275,7 @@ func (s *tuiSession) runSteps(ctx context.Context, steps []TUIStep) (string, err
 		}
 	}
 	if stepErr == nil && len(steps) > 0 && steps[len(steps)-1].Keys != "" {
-		select {
-		case <-s.exited:
-		case <-ctx.Done():
-		case <-time.After(tuiExitGrace):
-		}
+		s.waitForExit(ctx)
 	}
 	s.settle(ctx)
 	if report.Len() > 0 {
