@@ -39,14 +39,6 @@ func init() {
 // CodeModeSpecs are the tools offered in code mode: Specs, then run_code.
 var CodeModeSpecs = append(slices.Clip(Specs), runCodeSpec())
 
-// SpecsFor returns the tools offered to the model with code mode on or off.
-func SpecsFor(codeMode bool) []provider.ToolSpec {
-	if codeMode {
-		return CodeModeSpecs
-	}
-	return Specs
-}
-
 func runCodeSpec() provider.ToolSpec {
 	return functionTool(RunCode, "Run a JavaScript async function that calls the workspace tools as goat.<tool>({...}) and get back only what it returns and logs. The system prompt describes the goat API and its limits.",
 		map[string]any{"code": map[string]any{"type": "string", "description": "An async arrow function in plain JavaScript, e.g. async () => { const out = await goat.read_file({ path: \"go.mod\" }); return out.split(\"\\n\")[1]; }"}}, "code")

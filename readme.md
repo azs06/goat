@@ -28,7 +28,7 @@ approval. From a certain point on, goat has been improving its own source code.
 
 ### 1. Install
 
-goat needs [Go](https://go.dev/dl/) 1.25 or newer.
+goat needs [Go](https://go.dev/dl/) 1.26 or newer.
 
 ```sh
 go install github.com/azs06/goat@latest
@@ -1067,22 +1067,27 @@ goat also reads these files, all optional (`~/.config` is `$XDG_CONFIG_HOME` whe
 | Path | |
 | --- | --- |
 | `main.go`, `cli.go`, `env_files.go` | Startup, command-line flags, loading the global `.env`, the prompt loop and Ctrl-C handling |
-| `agent.go` | One turn: streaming the reply, running tool calls, the 40-round limit |
-| `commands.go` | Slash commands |
+| `agent.go` | One turn: streaming the reply, running tool calls, the optional limit on tool rounds |
+| `agent_sink.go`, `verify.go` | Where a turn shows its work; the verify command run when a turn ends |
+| `agents*.go`, `midturn.go` | Subagents: their turns, approvals and `/agents`; commands typed while a turn runs |
+| `commands.go`, `login.go`, `processes.go`, `shell_escape.go` | Slash commands, `/login`, `/ps` and `!` commands |
+| `config_files.go`, `provider_entries.go`, `key_commands*.go` | `config.json` and `auth.json`, `providers.json`, and commands that supply a key |
 | `session.go`, `history.go`, `compaction.go` | Saved sessions, the history log and compaction |
 | `system_prompt.go`, `project_context.go` | The system prompt, built from the tool list, and the project instructions and skill list |
 | `skill_commands.go` | `/skills` and `/skill` |
 | `plan_mode.go`, `code_mode.go` | Plan mode; code mode and drawing a script's calls |
-| `prompt_editor.go`, `selector.go`, `input.go`, `queue.go` | The interactive line editor, arrow-key pickers, messages queued during a turn and input reading |
+| `prompt_editor.go`, `prompt_history.go`, `selector.go`, `input.go`, `queue.go` | The interactive line editor, saved prompts, arrow-key pickers, messages queued during a turn and input reading |
 | `output.go`, `git.go`, `pricing.go` | `/output`, `/copy`, `/export`, `/diff`, the built-in pager, git status and cost |
 | `render_*.go`, `spinner.go`, `messages.go`, `theme.go` | Drawing the transcript, the spinner, status messages and theme loading |
 | `image_attachments.go`, `clipboard_image.go` | Images attached at the prompt, `/paste`, and reading the clipboard's image |
 | `internal/images/` | Checking, scaling and storing images for the model |
 | `internal/codemode/` | The JavaScript sandbox `run_code` scripts run in: limits, console capture and the generated `goat` API declaration |
+| `internal/jsonfile/` | Reading the JSON settings files, with errors that name the line but never repeat its text |
 | `internal/markdown/` | Rendering streamed markdown replies, with syntax-highlighted code blocks |
 | `internal/provider/` | The OpenAI, Anthropic and DeepSeek clients behind one interface, and the model catalog |
 | `internal/skills/` | Finding skills, reading `SKILL.md` frontmatter, and reading a skill's files without leaving its directory |
 | `internal/style/` | The style engine: roles, CSS parsing, colors and themes |
+| `internal/subagent/` | Running subagents: their lifecycle, event rings, approval queue and reports |
 | `internal/terminal/` | Terminal modes (echo, cbreak) and size |
 | `internal/tools/` | The tools offered to the model: schemas, argument checks, plan-mode rules, the handler that runs each one, and `run_code` |
 | `internal/workspace/` | The file tools: path resolution confined to the workspace, reads, `.gitignore`-aware search, previews, `run_bash` and `run_tui`, and mutations snapshotted for undo; keeping credentials out of tools |
