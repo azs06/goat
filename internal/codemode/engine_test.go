@@ -491,11 +491,50 @@ func TestRegexpMatchTimesOut(t *testing.T) {
 	limits := DefaultLimits
 	limits.Timeout = 30 * time.Second
 	start := time.Now()
-	result, err := Run(context.Background(), `async () => /^(a+)+b\1$/.test("a".repeat(40) + "c")`, echoHost(nil), limits)
-	if err != nil || result.Value != "false" {
+	result, err := Run(context.Background(), `async () => /^(a+)+b\1$/.test("a".repeat(5000) + "c")`, echoHost(nil), limits)
+	if err == nil || len(err.Error()) > 200 || !strings.Contains(err.Error(), "match timeout") || !strings.Contains(err.Error(), "line 1") {
 		t.Fatalf("got %q %v", result.Value, err)
 	}
 	if elapsed := time.Since(start); elapsed > regexpTimeout+2*time.Second {
 		t.Fatalf("the match ran %v", elapsed)
+	}
+}
+
+// Language features models use that depend on the goja version.
+func TestLanguageFeatures(t *testing.T) {
+	for _, tc := range []struct{ name, code, want string }{
+		{"unicode property", `async () => [/\p{L}/u.test("é"), /\p{L}/u.test("1"), /\p{L}/u.test("p{L}1".slice(1, 2)), /^[\p{Lu}\d]+$/u.test("É1"), /\P{L}/u.test("1"), /\p{Script=Greek}/u.test("α")].join()`, "true,false,false,true,true,true"},
+		{"for await", `async () => { let all = ""; for await (const text of [goat.read_file({ path: "a" }), "b"]) all += text; return all; }`, `contents of {"path":"a"}b`},
+		{"iterator helpers", `async () => [1, 2, 3].values().map(x => x * 2).filter(x => x > 2).toArray().join()`, "4,6"},
+		{"groupBy", `async () => Object.keys(Object.groupBy([1, 2, 3], x => x % 2 ? "odd" : "even")).join()`, "odd,even"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := runCode(t, tc.code)
+			if err != nil || result.Value != tc.want {
+				t.Fatalf("got %q %v, want %q", result.Value, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestStructuredClone(t *testing.T) {
+	for _, tc := range []struct{ name, code, want string }{
+		{"deep copy", `const a = { n: [1, { x: 2 }], u: undefined }; const b = structuredClone(a); b.n[1].x = 3; return [a.n[1].x, b.n[1].x, "u" in b].join()`, "2,3,true"},
+		{"cycle and shared reference", `const s = {}; const a = { s, t: s }; a.self = a; const b = structuredClone(a); return [b.self === b, b.s === b.t, b.s !== s].join()`, "true,true,true"},
+		{"built-in objects", `const b = structuredClone({ d: new Date(5), r: /a/gi, m: new Map([["k", { v: 1 }]]), s: new Set([1, 2]), e: new TypeError("bad"), y: new Uint8Array([7, 8]) });
+return [b.d.getTime(), String(b.r), b.m.get("k").v, b.s.size, b.e instanceof TypeError, b.e.message, b.y.join("+")].join()`, "5,/a/gi,1,2,true,bad,7+8"},
+		{"sparse array", `const b = structuredClone([1, , 3]); return [b.length, 1 in b].join()`, "3,false"},
+		{"__proto__ key", `const b = structuredClone(JSON.parse('{"__proto__":{"x":1}}')); return [Object.keys(b).join(), b.x === undefined].join()`, "__proto__,true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := runCode(t, tc.code)
+			if err != nil || result.Value != tc.want {
+				t.Fatalf("got %q %v, want %q", result.Value, err, tc.want)
+			}
+		})
+	}
+	_, err := runCode(t, "const a = { f() {} };\nreturn structuredClone(a);")
+	if err == nil || !strings.Contains(err.Error(), "a function cannot be cloned") || !strings.Contains(err.Error(), "line 2") {
+		t.Fatalf("cloning a function: %v", err)
 	}
 }

@@ -50,7 +50,7 @@ jobs:
 
       - name: Fuzz (short)
         run: |
-          go test -run '^$' -fuzz '^FuzzPromptEditorKeys$' -fuzztime 20s .
+          go test -run '^$' -fuzz '^FuzzPromptEditorKeys$' -fuzztime 20s ./internal/ui/
           go test -run '^$' -fuzz '^FuzzRenderMarkdownLine$' -fuzztime 20s ./internal/markdown/
           go test -run '^$' -fuzz '^FuzzResolveToolPath$' -fuzztime 20s ./internal/workspace/
           go test -run '^$' -fuzz '^FuzzParseTheme$' -fuzztime 20s ./internal/style/

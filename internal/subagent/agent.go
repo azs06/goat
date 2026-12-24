@@ -178,7 +178,7 @@ func (a *Agent) recordResultLocked(state State) {
 	a.kept = a.held > 0
 }
 
-// Conv is the conversation package main stored with SetConv, or nil.
+// Conv is the conversation the app stored with SetConv, or nil.
 func (a *Agent) Conv() any {
 	a.mu.Lock()
 	defer a.mu.Unlock()

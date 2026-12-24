@@ -10,7 +10,7 @@ import (
 	"go.uber.org/goleak"
 )
 
-// convBox stands in for package main's conversation state.
+// convBox stands in for the app's conversation state.
 type convBox struct {
 	data []byte
 }

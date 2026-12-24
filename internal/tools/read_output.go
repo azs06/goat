@@ -21,7 +21,7 @@ const readOutputDefaultLines = 300
 
 // ReadOutputMaxLines is the most lines one read_output result holds, whatever limit the
 // model asks for. With the header and the "more follows" line it stays under the line
-// budget the model's tool results are cut to (400, in agent.go), so a part is never cut
+// budget the model's tool results are cut to (400, in internal/agent), so a part is never cut
 // again and the offset it suggests never skips lines.
 const ReadOutputMaxLines = 390
 

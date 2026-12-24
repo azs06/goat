@@ -1,0 +1,799 @@
+//go:build unix
+
+package workspace
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestFailedSnapshotIsCleanedUp(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	os.MkdirAll(filepath.Join(workspace, "dir"), 0755)
+	os.WriteFile(filepath.Join(workspace, "dir", "a.txt"), []byte("a"), 0644)
+	// A named pipe is not a regular file, so snapshotting the directory fails.
+	if err := syscall.Mkfifo(filepath.Join(workspace, "dir", "pipe"), 0644); err != nil {
+		t.Skipf("mkfifo unavailable: %v", err)
+	}
+
+	if err := DeleteDir("dir"); err == nil {
+		t.Fatal("expected snapshot failure to abort the delete")
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "dir", "a.txt")); err != nil {
+		t.Fatalf("expected directory to be untouched, got %v", err)
+	}
+	entries, _ := os.ReadDir(filepath.Join(statePath(t, ""), "snapshots"))
+	if len(entries) != 0 {
+		t.Fatalf("expected failed snapshot to be removed, found %d entr(ies)", len(entries))
+	}
+}
+
+func TestUndoRestoresEachMutationKind(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	read := func(path string) string {
+		data, err := os.ReadFile(filepath.Join(workspace, path))
+		if err != nil {
+			return "<missing>"
+		}
+		return string(data)
+	}
+
+	os.MkdirAll(filepath.Join(workspace, "src", "nested"), 0755)
+	os.WriteFile(filepath.Join(workspace, "src", "a.txt"), []byte("original"), 0644)
+	os.WriteFile(filepath.Join(workspace, "src", "nested", "b.txt"), []byte("nested"), 0644)
+
+	steps := []struct {
+		name   string
+		mutate func() error
+		check  func() bool
+	}{
+		{"write new file", func() error { return WriteFile("new.txt", "fresh") }, func() bool { return read("new.txt") == "<missing>" }},
+		{"edit file", func() error { _, err := EditFile("src/a.txt", "original", "edited", false); return err }, func() bool { return read("src/a.txt") == "original" }},
+		{"move file", func() error { return MoveFile("src/a.txt", "moved.txt", false) }, func() bool { return read("src/a.txt") == "original" && read("moved.txt") == "<missing>" }},
+		{"delete file", func() error { return DeleteFile("src/a.txt") }, func() bool { return read("src/a.txt") == "original" }},
+		{"copy dir", func() error { return CopyDir("src", "copy", false) }, func() bool { return read("copy/nested/b.txt") == "<missing>" }},
+		{"move dir", func() error { return MoveDir("src", "elsewhere/src", false) }, func() bool {
+			return read("src/nested/b.txt") == "nested" && read("elsewhere/src/nested/b.txt") == "<missing>"
+		}},
+		{"delete dir", func() error { return DeleteDir("src") }, func() bool { return read("src/a.txt") == "original" && read("src/nested/b.txt") == "nested" }},
+	}
+
+	for _, step := range steps {
+		if err := step.mutate(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if _, err := UndoLastChange(); err != nil {
+			t.Fatalf("%s: undo failed: %v", step.name, err)
+		}
+		if !step.check() {
+			t.Fatalf("%s: undo did not restore the previous state", step.name)
+		}
+	}
+
+	message, err := UndoLastChange()
+	if err != nil {
+		t.Fatalf("undo with nothing left: %v", err)
+	}
+	if !strings.Contains(message, "No recorded operations") {
+		t.Fatalf("expected nothing left to undo, got %q", message)
+	}
+}
+
+func TestOldSnapshotsArePruned(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	for i := 0; i < maxRecordedOperations+5; i++ {
+		if err := WriteFile("counter.txt", strconv.Itoa(i)); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+
+	records, err := loadOperationRecords(false)
+	if err != nil {
+		t.Fatalf("load records: %v", err)
+	}
+	if len(records) != maxRecordedOperations {
+		t.Fatalf("expected %d records, got %d", maxRecordedOperations, len(records))
+	}
+	entries, err := os.ReadDir(filepath.Join(statePath(t, ""), "snapshots"))
+	if err != nil {
+		t.Fatalf("read snapshots: %v", err)
+	}
+	if len(entries) != maxRecordedOperations {
+		t.Fatalf("expected %d snapshot dirs, got %d", maxRecordedOperations, len(entries))
+	}
+}
+
+func TestForgedSnapshotPathCannotDeleteWorkspace(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	os.WriteFile(filepath.Join(workspace, "keep.txt"), []byte("keep"), 0644)
+	os.MkdirAll(filepath.Join(workspace, "src"), 0755)
+	os.WriteFile(filepath.Join(workspace, "src", "k.go"), []byte("package k"), 0644)
+
+	var forged []operationRecord
+	for i := 0; i < maxRecordedOperations; i++ {
+		forged = append(forged, operationRecord{ID: strconv.Itoa(i + 1), Kind: "write_file", Paths: []string{"x.txt"}})
+	}
+	forged[0].ID = "../../.."
+	forged[1].ID = "../../src"
+	if err := saveOperationRecords(forged); err != nil {
+		t.Fatalf("save forged records: %v", err)
+	}
+
+	if err := WriteFile("b.txt", "b"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := WriteFile("c.txt", "c"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	for _, path := range []string{"keep.txt", "src/k.go", "b.txt"} {
+		if _, err := os.Stat(filepath.Join(workspace, path)); err != nil {
+			t.Fatalf("expected %s to survive pruning forged records, got %v", path, err)
+		}
+	}
+
+	forgedUndo := []operationRecord{{ID: "1", Kind: "write_file", Paths: []string{"."}}}
+	if err := saveOperationRecords(forgedUndo); err != nil {
+		t.Fatalf("save forged undo record: %v", err)
+	}
+	if _, err := UndoLastChange(); err == nil {
+		t.Fatal("expected undo of a record naming the workspace root to fail")
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "keep.txt")); err != nil {
+		t.Fatalf("expected workspace to survive a forged undo, got %v", err)
+	}
+}
+
+func TestFailedMutationRestoresPreviousState(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("original"), 0644)
+	err := withRecordedMutation("write_file", []string{"a.txt"}, func() error {
+		os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("half written"), 0644)
+		return os.ErrInvalid
+	})
+	if err == nil {
+		t.Fatal("expected the mutation error")
+	}
+	if data, _ := os.ReadFile(filepath.Join(workspace, "a.txt")); string(data) != "original" {
+		t.Fatalf("expected the file to be restored, got %q", data)
+	}
+	entries, _ := os.ReadDir(filepath.Join(statePath(t, ""), "snapshots"))
+	if len(entries) != 0 {
+		t.Fatalf("expected the snapshot to be cleaned up after restoring, found %d", len(entries))
+	}
+}
+
+func TestFailedMutationThatChangedNothingLeavesNoRecordAndKeepsFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission test needs a non-root user")
+	}
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	if err := WriteFile("foo.go", "v2"); err != nil {
+		t.Fatalf("seed recorded change: %v", err)
+	}
+
+	locked := filepath.Join(workspace, "vendor")
+	os.Mkdir(locked, 0755)
+	os.WriteFile(filepath.Join(locked, "x.go"), []byte("orig"), 0444)
+	os.Link(filepath.Join(locked, "x.go"), filepath.Join(workspace, "x-link.go"))
+	os.Chmod(locked, 0555)
+	t.Cleanup(func() { os.Chmod(locked, 0755) })
+	before, _ := os.Stat(filepath.Join(locked, "x.go"))
+
+	if err := WriteFile("vendor/x.go", "new"); err == nil {
+		t.Fatal("expected the write to fail")
+	}
+	if err := DeleteFile("vendor/x.go"); err == nil {
+		t.Fatal("expected the delete to fail")
+	}
+
+	after, err := os.Stat(filepath.Join(locked, "x.go"))
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("expected the untouched file to keep its identity, got %v", err)
+	}
+	records, _ := loadOperationRecords(false)
+	if len(records) != 1 {
+		t.Fatalf("expected only the successful write to be recorded, got %d record(s)", len(records))
+	}
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("expected the earlier change to stay undoable, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "foo.go")); !os.IsNotExist(err) {
+		t.Fatalf("expected undo to remove foo.go, got %v", err)
+	}
+}
+
+func TestCorruptOperationLogIsSetAside(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	os.MkdirAll(statePath(t, ""), 0755)
+	os.WriteFile(filepath.Join(statePath(t, ""), "operations.json"), []byte(`[{"id":"1","ki`), 0644)
+
+	if err := WriteFile("a.txt", "hello"); err != nil {
+		t.Fatalf("expected the write to succeed, got %v", err)
+	}
+	records, err := loadOperationRecords(false)
+	if err != nil || len(records) != 1 {
+		t.Fatalf("expected a fresh log with one record, got %d (%v)", len(records), err)
+	}
+	matches, _ := filepath.Glob(filepath.Join(statePath(t, ""), "operations.json.corrupt-*"))
+	if len(matches) != 1 {
+		t.Fatalf("expected the corrupt log to be kept aside, found %d", len(matches))
+	}
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("expected undo to work, got %v", err)
+	}
+}
+
+func TestSnapshotsHandleReadOnlyDirectories(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission test needs a non-root user")
+	}
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	readOnly := filepath.Join(workspace, "src", "ro")
+	os.MkdirAll(readOnly, 0755)
+	os.WriteFile(filepath.Join(readOnly, "gen.go"), []byte("package ro"), 0644)
+	os.Chmod(readOnly, 0555)
+	t.Cleanup(func() {
+		os.Chmod(readOnly, 0755)
+		filepath.Walk(statePath(t, ""), func(path string, info os.FileInfo, err error) error {
+			if err == nil && info.IsDir() {
+				os.Chmod(path, 0755)
+			}
+			return nil
+		})
+	})
+
+	if err := CopyDir("src", "copy", false); err != nil {
+		t.Fatalf("copy_dir of a tree with a read-only directory: %v", err)
+	}
+	info, err := os.Stat(filepath.Join(workspace, "copy", "ro"))
+	if err != nil || info.Mode().Perm() != 0555 {
+		t.Fatalf("expected the copied directory to keep mode 0555, got %v (%v)", info.Mode().Perm(), err)
+	}
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("undo copy_dir: %v", err)
+	}
+}
+
+func TestUndoKeepsAncestorDirectoryModes(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	modes := map[string]os.FileMode{"priv": 0700, "shared": 0775 | os.ModeSetgid, "a/b": 0750}
+	for dir, mode := range modes {
+		os.MkdirAll(filepath.Join(workspace, dir), 0755)
+		os.WriteFile(filepath.Join(workspace, dir, "f.txt"), []byte("original"), 0644)
+		if err := os.Chmod(filepath.Join(workspace, dir), mode); err != nil {
+			t.Fatalf("chmod %s: %v", dir, err)
+		}
+	}
+
+	for dir := range modes {
+		if err := WriteFile(dir+"/f.txt", "changed"); err != nil {
+			t.Fatalf("write %s: %v", dir, err)
+		}
+		if _, err := UndoLastChange(); err != nil {
+			t.Fatalf("undo %s: %v", dir, err)
+		}
+	}
+
+	for dir, mode := range modes {
+		info, err := os.Stat(filepath.Join(workspace, dir))
+		if err != nil {
+			t.Fatalf("stat %s: %v", dir, err)
+		}
+		if got := dirMode(info.Mode()); got != mode {
+			t.Errorf("%s: mode changed from %v to %v", dir, mode, got)
+		}
+	}
+}
+
+func TestFailedRemovalRestoresDirectoryModes(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission test needs a non-root user")
+	}
+	if _, err := exec.LookPath("chflags"); err != nil {
+		t.Skip("needs chflags to make a file undeletable")
+	}
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	noSearch := filepath.Join(workspace, "d", "a")
+	readOnly := filepath.Join(noSearch, "b")
+	os.MkdirAll(readOnly, 0755)
+	pinned := filepath.Join(readOnly, "f.txt")
+	os.WriteFile(pinned, []byte("pinned"), 0644)
+	if out, err := exec.Command("chflags", "uchg", pinned).CombinedOutput(); err != nil {
+		t.Skipf("chflags uchg: %v %s", err, out)
+	}
+	os.Chmod(readOnly, 0500)
+	os.Chmod(noSearch, 0600)
+	t.Cleanup(func() {
+		os.Chmod(noSearch, 0755)
+		os.Chmod(readOnly, 0755)
+		exec.Command("chflags", "nouchg", pinned).Run()
+	})
+
+	for attempt := 0; attempt < 5; attempt++ {
+		if err := removeWorkspacePathIfExists("d"); err == nil {
+			t.Fatal("expected deleting a tree with an immutable file to fail")
+		}
+	}
+	os.Chmod(noSearch, 0700)
+	defer os.Chmod(noSearch, 0600)
+	for dir, want := range map[string]os.FileMode{"d": 0755, "d/a/b": 0500} {
+		info, err := os.Stat(filepath.Join(workspace, dir))
+		if err != nil {
+			t.Fatalf("stat %s: %v", dir, err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s: expected mode %v to be restored, got %v", dir, want, got)
+		}
+	}
+}
+
+func TestSnapshotsWithReadOnlyDirectoriesAreCleanedUp(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permission test needs a non-root user")
+	}
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	sub := filepath.Join(workspace, "ro", "sub")
+	os.MkdirAll(sub, 0755)
+	os.WriteFile(filepath.Join(sub, "f.txt"), []byte("x"), 0644)
+	os.Chmod(sub, 0555)
+	t.Cleanup(func() { os.Chmod(sub, 0755) })
+
+	err := withRecordedMutation("delete_dir", []string{"ro"}, func() error { return os.ErrInvalid })
+	if err == nil {
+		t.Fatal("expected the mutation error")
+	}
+	entries, _ := os.ReadDir(filepath.Join(statePath(t, ""), "snapshots"))
+	if len(entries) != 0 {
+		t.Fatalf("expected the snapshot to be removed, found %d", len(entries))
+	}
+}
+
+func TestUndoPreviewLeavesCorruptLogAndOrphansAreCollected(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	if err := WriteFile("a.txt", "1"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	logPath := filepath.Join(statePath(t, ""), "operations.json")
+	os.WriteFile(logPath, []byte("{not json"), 0644)
+
+	if _, err := PreviewUndoLastChange(); err == nil {
+		t.Fatal("expected the preview to report the unreadable log")
+	}
+	if data, _ := os.ReadFile(logPath); string(data) != "{not json" {
+		t.Fatalf("expected the preview to leave the log alone, got %q", data)
+	}
+
+	snapshots := filepath.Join(statePath(t, ""), "snapshots")
+	orphans, _ := os.ReadDir(snapshots)
+	old := time.Now().Add(-2 * unreferencedSnapshotGracePeriod)
+	for _, orphan := range orphans {
+		os.Chtimes(filepath.Join(snapshots, orphan.Name()), old, old)
+	}
+	inProgress := strconv.FormatInt(time.Now().UnixNano(), 10) // another process's mutation
+	os.MkdirAll(filepath.Join(snapshots, inProgress, "before"), 0755)
+
+	if err := WriteFile("b.txt", "2"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	records, err := loadOperationRecords(false)
+	if err != nil || len(records) != 1 {
+		t.Fatalf("expected a fresh log with one record, got %d (%v)", len(records), err)
+	}
+	entries, _ := os.ReadDir(snapshots)
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if len(names) != 2 || !strings.Contains(strings.Join(names, " "), records[0].ID) || !strings.Contains(strings.Join(names, " "), inProgress) {
+		t.Fatalf("expected the referenced and the recent unrecorded snapshot to remain, got %v", names)
+	}
+}
+
+func TestUndoThroughSymlinkedParentDirectory(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	os.MkdirAll(filepath.Join(workspace, "lib"), 0755)
+	os.WriteFile(filepath.Join(workspace, "lib", "f.txt"), []byte("original"), 0644)
+	os.Symlink(filepath.Join(workspace, "lib"), filepath.Join(workspace, "src"))
+
+	if err := WriteFile("src/f.txt", "changed"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("undo through a symlinked directory: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(workspace, "lib", "f.txt")); err != nil || string(data) != "original" {
+		t.Fatalf("expected the original content back, got %q (%v)", data, err)
+	}
+	if info, err := os.Lstat(filepath.Join(workspace, "src")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("expected src to still be a symlink, got %v", err)
+	}
+}
+
+func TestUndoSkipsOperationWhoseSnapshotIsMissing(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	if err := WriteFile("a.txt", "1"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := WriteFile("b.txt", "content"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	records, _ := loadOperationRecords(false)
+	os.RemoveAll(filepath.Join(statePath(t, ""), "snapshots", records[1].ID))
+
+	if _, err := UndoLastChange(); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("expected a missing snapshot error, got %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(workspace, "b.txt")); err != nil || string(data) != "content" {
+		t.Fatalf("expected b.txt to be left alone, got %q (%v)", data, err)
+	}
+
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("expected undo to move on to the earlier operation, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "a.txt")); !os.IsNotExist(err) {
+		t.Fatalf("expected the earlier write to be undone, got %v", err)
+	}
+}
+
+func TestUndoCannotEscapeThroughSymlinkRetargetedByRestore(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "ws")
+	os.MkdirAll(filepath.Join(workspace, "q"), 0755)
+	os.WriteFile(filepath.Join(workspace, "q", "f.txt"), []byte("q"), 0644)
+	os.MkdirAll(filepath.Join(workspace, "z", "l", "x"), 0755)
+	os.WriteFile(filepath.Join(workspace, "z", "l", "x", "old.txt"), []byte("old"), 0644)
+	t.Chdir(workspace)
+
+	if err := MoveDir("q", "z/l/x", true); err != nil {
+		t.Fatalf("move_dir: %v", err)
+	}
+
+	// Rearrange so z/l/x resolves inside the workspace only while q is a symlink.
+	os.MkdirAll(filepath.Join(workspace, "d1", "d2"), 0755)
+	os.MkdirAll(filepath.Join(workspace, "OUT"), 0755)
+	os.MkdirAll(filepath.Join(root, "OUT"), 0755)
+	os.RemoveAll(filepath.Join(workspace, "z", "l"))
+	os.Symlink("../q/../../OUT", filepath.Join(workspace, "z", "l"))
+	os.RemoveAll(filepath.Join(workspace, "q"))
+	os.Symlink("d1/d2", filepath.Join(workspace, "q"))
+
+	UndoLastChange()
+
+	if _, err := os.Stat(filepath.Join(root, "OUT", "x")); !os.IsNotExist(err) {
+		t.Fatalf("expected nothing to be written outside the workspace, got %v", err)
+	}
+}
+
+func TestUndoRemovesParentDirectoriesItCreated(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	os.MkdirAll(filepath.Join(workspace, "real"), 0755)
+	os.Symlink(filepath.Join(workspace, "real"), filepath.Join(workspace, "link"))
+	os.MkdirAll(filepath.Join(workspace, "src", "sub"), 0755)
+	os.WriteFile(filepath.Join(workspace, "src", "sub", "f.txt"), []byte("f"), 0644)
+
+	steps := []struct {
+		name    string
+		mutate  func() error
+		removed []string
+		kept    []string
+	}{
+		{"write_file", func() error { return WriteFile("link/n1/n2/x.txt", "X") }, []string{"real/n1"}, []string{"real"}},
+		{"copy_file", func() error { return CopyFile("src/sub/f.txt", "c1/c2/f.txt", false) }, []string{"c1"}, nil},
+		{"move_dir", func() error { return MoveDir("src/sub", "m/n/sub", false) }, []string{"m"}, []string{"src/sub/f.txt"}},
+	}
+	for _, step := range steps {
+		if err := step.mutate(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if _, err := UndoLastChange(); err != nil {
+			t.Fatalf("%s: undo: %v", step.name, err)
+		}
+		for _, path := range step.removed {
+			if _, err := os.Lstat(filepath.Join(workspace, path)); !os.IsNotExist(err) {
+				t.Errorf("%s: expected %s to be removed, got %v", step.name, path, err)
+			}
+		}
+		for _, path := range step.kept {
+			if _, err := os.Lstat(filepath.Join(workspace, path)); err != nil {
+				t.Errorf("%s: expected %s to remain, got %v", step.name, path, err)
+			}
+		}
+	}
+
+	// A parent that gained other content since the operation is left in place.
+	if err := WriteFile("p/q/a.txt", "a"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	os.WriteFile(filepath.Join(workspace, "p", "other.txt"), []byte("mine"), 0644)
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "p", "other.txt")); err != nil {
+		t.Fatalf("expected unrelated content to survive, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "p", "q")); !os.IsNotExist(err) {
+		t.Fatalf("expected the empty created directory to be removed, got %v", err)
+	}
+}
+
+func TestUndoRewritesFilesInPlace(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	os.MkdirAll(filepath.Join(workspace, "docs"), 0755)
+	os.WriteFile(filepath.Join(workspace, "docs", "Readme.md"), []byte("hello"), 0644)
+	os.Link(filepath.Join(workspace, "docs", "Readme.md"), filepath.Join(workspace, "readme-link.md"))
+
+	path := "docs/Readme.md"
+	if caseInsensitiveFilesystem(t, workspace) {
+		path = "DOCS/README.md"
+	}
+	if _, err := EditFile(path, "hello", "changed", false); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+
+	entries, _ := os.ReadDir(filepath.Join(workspace, "docs"))
+	if len(entries) != 1 || entries[0].Name() != "Readme.md" {
+		t.Fatalf("expected the file to keep its name, got %v", entries)
+	}
+	if data, _ := os.ReadFile(filepath.Join(workspace, "readme-link.md")); string(data) != "hello" {
+		t.Fatalf("expected the hard link to see the restored content, got %q", data)
+	}
+
+	// A file that became read-only since the edit is still restored.
+	if _, err := EditFile("docs/Readme.md", "hello", "again", false); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	os.Chmod(filepath.Join(workspace, "docs", "Readme.md"), 0444)
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("undo of a read-only file: %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(workspace, "docs", "Readme.md")); string(data) != "hello" {
+		t.Fatalf("expected the content back, got %q", data)
+	}
+}
+
+func TestUndoTreatsPathUnderAFileAsAbsent(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	if err := WriteFile("e.txt", "E"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := WriteFile("d/f.txt", "F"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	os.RemoveAll(filepath.Join(workspace, "d"))
+	os.WriteFile(filepath.Join(workspace, "d"), []byte("now a file"), 0644)
+
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("expected undo of the vanished path to succeed, got %v", err)
+	}
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("expected the earlier operation to be undoable, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "e.txt")); !os.IsNotExist(err) {
+		t.Fatalf("expected e.txt to be undone, got %v", err)
+	}
+}
+
+func TestUndoPreviewIsAccurate(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	os.MkdirAll(filepath.Join(workspace, "src", "deep"), 0755)
+	os.WriteFile(filepath.Join(workspace, "src", "deep", "a.txt"), []byte("bye\n"), 0644)
+	if _, err := EditFile("src/deep/a.txt", "bye", "hi", false); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+
+	preview, err := PreviewUndoLastChange()
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	lines := strings.Split(preview, "\n")
+	if strings.Contains("\n"+preview+"\n", "\n+ src/\n") || strings.Contains("\n"+preview+"\n", "\n+ src/deep/\n") || !strings.Contains(preview, "+bye") || len(lines) != 5 {
+		t.Fatalf("expected only the file change in the preview, got\n%s", preview)
+	}
+
+	os.RemoveAll(filepath.Join(statePath(t, ""), "snapshots"))
+	preview, err = PreviewUndoLastChange()
+	if err != nil || !strings.Contains(preview, "missing") || strings.Contains(preview, "/dev/null") {
+		t.Fatalf("expected the preview to report the missing snapshot, got %q (%v)", preview, err)
+	}
+}
+
+func TestKeptSnapshotsAreNotCollected(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	snapshot := filepath.Join(statePath(t, ""), "snapshots", "123")
+	os.MkdirAll(filepath.Join(snapshot, "before", "dst"), 0755)
+	os.WriteFile(filepath.Join(snapshot, "before", "dst", "only-copy.txt"), []byte("precious"), 0644)
+	location := keepOperationSnapshot(operationRecord{ID: "123"})
+	old := time.Now().Add(-2 * unreferencedSnapshotGracePeriod)
+	os.Chtimes(snapshot, old, old)
+
+	if err := WriteFile("a.txt", "1"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(snapshot, "before", "dst", "only-copy.txt")); err != nil {
+		t.Fatalf("expected the kept snapshot to survive collection, got %v", err)
+	}
+	if !strings.Contains(filepath.ToSlash(location), "snapshots/123") {
+		t.Fatalf("expected the snapshot location to be reported, got %q", location)
+	}
+}
+
+func TestUndoNeverWritesIntoAnotherHardLinkedFile(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "ws")
+	os.MkdirAll(workspace, 0755)
+	store := filepath.Join(root, "store.js")
+	os.WriteFile(store, []byte("STORE CONTENT"), 0644)
+	if err := os.Link(store, filepath.Join(workspace, "a.js")); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	os.WriteFile(filepath.Join(workspace, "b.js"), []byte("OLD B"), 0644)
+	t.Chdir(workspace)
+
+	if err := MoveFile("a.js", "b.js", true); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+
+	for path, want := range map[string]string{store: "STORE CONTENT", filepath.Join(workspace, "a.js"): "STORE CONTENT", filepath.Join(workspace, "b.js"): "OLD B"} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != want {
+			t.Errorf("%s: expected %q, got %q (%v)", path, want, data, err)
+		}
+	}
+}
+
+func TestUndoLeavesFileAtCreatedParentPath(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	if err := WriteFile("d/f.txt", "F"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	os.RemoveAll(filepath.Join(workspace, "d"))
+	os.WriteFile(filepath.Join(workspace, "d"), []byte("user file"), 0644)
+
+	if _, err := PreviewUndoLastChange(); err != nil {
+		t.Fatalf("expected the preview to treat the path as absent, got %v", err)
+	}
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(workspace, "d")); err != nil || string(data) != "user file" {
+		t.Fatalf("expected the user's file to survive undo, got %q (%v)", data, err)
+	}
+}
+
+func TestUndoWorksForRecordsFromOlderVersions(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("original"), 0644)
+	if _, err := EditFile("a.txt", "original", "edited", false); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	if err := WriteFile("new/dir/b.txt", "b"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	// Older versions wrote neither field (and wrote snapshot_path, which is ignored now).
+	logPath := filepath.Join(statePath(t, ""), "operations.json")
+	var raw []map[string]any
+	data, _ := os.ReadFile(logPath)
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("decode log: %v", err)
+	}
+	for _, record := range raw {
+		delete(record, "file_identities")
+		delete(record, "created_parents")
+		record["snapshot_path"] = "before"
+	}
+	data, _ = json.Marshal(raw)
+	os.WriteFile(logPath, data, 0644)
+
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("undo write: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "new", "dir", "b.txt")); !os.IsNotExist(err) {
+		t.Fatalf("expected b.txt to be removed, got %v", err)
+	}
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("undo edit: %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(workspace, "a.txt")); string(data) != "original" {
+		t.Fatalf("expected the edit to be undone, got %q", data)
+	}
+}
+
+func TestUndoDoesNotRemoveDirectoriesThroughANewSymlink(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	if err := WriteFile("a/b/c/f.txt", "f"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	os.MkdirAll(filepath.Join(workspace, "x", "c"), 0755)
+	os.RemoveAll(filepath.Join(workspace, "a", "b"))
+	os.Symlink("../x", filepath.Join(workspace, "a", "b"))
+
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "x", "c")); err != nil {
+		t.Fatalf("expected the user's directory behind the symlink to survive, got %v", err)
+	}
+}
+
+func TestUndoReplacesAFileThatGainedHardLinks(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "ws")
+	os.MkdirAll(workspace, 0755)
+	os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("orig"), 0644)
+	t.Chdir(workspace)
+
+	if _, err := EditFile("a.txt", "orig", "edited", false); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	// Same file, but it now has a hard link outside the workspace.
+	if err := os.Link(filepath.Join(workspace, "a.txt"), filepath.Join(root, "outside.txt")); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+
+	if _, err := UndoLastChange(); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(workspace, "a.txt")); string(data) != "orig" {
+		t.Fatalf("expected a.txt to be restored, got %q", data)
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "outside.txt")); string(data) != "edited" {
+		t.Fatalf("expected the outside link to be left alone, got %q", data)
+	}
+}

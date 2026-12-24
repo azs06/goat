@@ -347,3 +347,16 @@ func TestCellWidthCountsWideCharacters(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestTruncateToWidth(t *testing.T) {
+	t.Cleanup(SetEnabled(true))
+	if got := TruncateToWidth("hello", 10); got != "hello" {
+		t.Errorf("short text changed: %q", got)
+	}
+	if got := TruncateToWidth("hello world", 6); got != "hello…" {
+		t.Errorf("got %q", got)
+	}
+	if got := TruncateToWidth("hello", 0); got != "" {
+		t.Errorf("zero width: %q", got)
+	}
+}

@@ -3,6 +3,8 @@ package markdown
 import (
 	"strings"
 	"testing"
+
+	"github.com/azs06/goat/internal/testutil"
 )
 
 // FuzzRenderMarkdownLine checks the renderer never panics and adds no escapes to plain
@@ -12,7 +14,7 @@ func FuzzRenderMarkdownLine(f *testing.F) {
 		f.Add(seed, false)
 	}
 	f.Fuzz(func(t *testing.T, line string, color bool) {
-		withColor(t, color)
+		testutil.WithColor(t, color)
 		for _, st := range []mdState{{}, {inFence: true, fenceSeq: "```", lang: "go"}} {
 			out, _ := renderMarkdownLine(line, st, 40)
 			if !color && !strings.Contains(line, "\x1b") && strings.Contains(out, "\x1b") {

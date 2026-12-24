@@ -5,14 +5,8 @@ import (
 	"testing"
 
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/testutil"
 )
-
-// withColor turns styling on or off for the rest of the test.
-func withColor(t *testing.T, on bool) {
-	t.Helper()
-	t.Cleanup(style.SetEnabled(on))
-	t.Cleanup(style.SetTrueColor(false))
-}
 
 func renderPlain(line string, width int) string {
 	out, _ := renderMarkdownLine(line, mdState{}, width)
@@ -20,7 +14,7 @@ func renderPlain(line string, width int) string {
 }
 
 func TestRenderMarkdownHeadings(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	h1, _ := renderMarkdownLine("# Title", mdState{}, 80)
 	if style.StripANSI(h1) != "Title" || !strings.Contains(h1, style.Heading.Style().Open()) {
 		t.Fatalf("h1 = %q", h1)
@@ -37,7 +31,7 @@ func TestRenderMarkdownHeadings(t *testing.T) {
 }
 
 func TestRenderInlineEmphasisAndCode(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	cases := map[string]string{
 		"**bold** text":   "\x1b[1mbold" + style.Reset + " text",
 		"an *italic* one": "an \x1b[3mitalic" + style.Reset + " one",
@@ -53,7 +47,7 @@ func TestRenderInlineEmphasisAndCode(t *testing.T) {
 }
 
 func TestRenderInlineLeavesIdentifiersAlone(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	for _, in := range []string{
 		"snake_case_identifiers and my_var_name",
 		"2*3*4 = 24",
@@ -68,7 +62,7 @@ func TestRenderInlineLeavesIdentifiersAlone(t *testing.T) {
 }
 
 func TestRenderMarkdownCodeFence(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	st := mdState{}
 	var rows []string
 	for _, line := range []string{"```go", "x := a*b*c // **not bold**", "", "```", "after **b**"} {
@@ -101,7 +95,7 @@ func TestRenderMarkdownCodeFence(t *testing.T) {
 }
 
 func TestRenderMarkdownBlocks(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	cases := map[string]string{
 		"- item":        "• item",
 		"  * nested":    "  • nested",
@@ -125,7 +119,7 @@ func TestRenderMarkdownBlocks(t *testing.T) {
 }
 
 func TestRenderMarkdownWrapping(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	got := renderPlain("- one two three four five", 12)
 	want := "• one two\n  three four\n  five"
 	if got != want {
@@ -148,7 +142,7 @@ func TestRenderMarkdownWrapping(t *testing.T) {
 }
 
 func TestMarkdownStreamLayout(t *testing.T) {
-	withColor(t, true)
+	testutil.WithColor(t, true)
 	md := NewStream(40)
 	var out strings.Builder
 	for _, chunk := range []string{"\n\nHel", "lo **wor", "ld**\n\n\n", "- a\n", "tail"} {
