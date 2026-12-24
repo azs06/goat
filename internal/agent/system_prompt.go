@@ -1,6 +1,9 @@
-package main
+package agent
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -82,12 +85,11 @@ When you have changed code, check the work before you say it is done: run the pr
 	return builder.String()
 }
 
-// modelNote goes in front of each prompt and names the model goat is using, so the model
-// can answer which one it is. It is not in the system prompt, which has to stay the same
-// across /model switches.
-func modelNote(model, providerName string) string {
-	if model == "" {
-		return ""
-	}
-	return fmt.Sprintf("[goat is using the model %s via %s.]\n\n", model, providerName)
+// PromptFingerprint identifies the system prompt and tools offered with code mode on
+// or off.
+func PromptFingerprint(codeMode bool) string {
+	system, specs := promptFor(codeMode, true)
+	encoded, _ := json.Marshal(specs)
+	sum := sha256.Sum256(append([]byte(system+"\x00"), encoded...))
+	return hex.EncodeToString(sum[:])
 }

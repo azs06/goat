@@ -7,9 +7,11 @@ import (
 	"log"
 	"os"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
+	"github.com/azs06/goat/internal/skills"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/terminal"
 	"github.com/azs06/goat/internal/ui"
@@ -70,6 +72,7 @@ func main() {
 	history.Warnf = ui.Warnf
 	workspace.Warnf = workspaceWarnf
 	terminal.Warnf = ui.Warnf
+	skills.UserConfigDir = settings.Dir
 	ui.ApplyTheme()
 	for _, warning := range append(envWarnings, settings.EndpointNotices()...) {
 		ui.Warnf("%s", warning)
@@ -84,7 +87,7 @@ func main() {
 	cfg.approver.AutoApprove.Store(opts.autoApprove || settings.EnvFlag("GOAT_AUTO_APPROVE_BASH"))
 	cfg.approver.SessionAutoApprove.Store(cfg.approver.AutoApprove.Load())
 	ui.ArgumentCompletions = commandArgumentCompletions(cfg)
-	projectInstructions = projectInstructionsText
+	agent.ProjectInstructions = agent.InstructionsText
 	// Before the exit paths are set up, so every one of them stops the agents.
 	startAgents(cfg, opts.print)
 	stopBackgroundOnSignal()

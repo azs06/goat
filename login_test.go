@@ -169,7 +169,7 @@ func TestAKeylessStartLeavesTheSessionFilesAlone(t *testing.T) {
 	if err := switchModel(context.Background(), cfg, "anthropic:claude-sonnet-5-5"); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.pendingSaved != nil || len(cfg.conversation.conversation.Messages) != 1 || !slices.Equal(writes, []string{history.SessionPath}) {
+	if cfg.pendingSaved != nil || len(cfg.conversation.Conversation.Messages) != 1 || !slices.Equal(writes, []string{history.SessionPath}) {
 		t.Fatalf("writes %v, conversation %+v", writes, cfg.conversation)
 	}
 }
@@ -333,7 +333,7 @@ func TestAKeylessStartBeginsANewConversationOnceThereIsAModel(t *testing.T) {
 	if err := switchModel(context.Background(), cfg, "anthropic:claude-sonnet-5-5"); err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.conversation.conversation.IsEmpty() || !slices.Equal(writes, []string{history.PreviousSessionPath, history.SessionPath, history.SessionPath}) {
+	if !cfg.conversation.Conversation.IsEmpty() || !slices.Equal(writes, []string{history.PreviousSessionPath, history.SessionPath, history.SessionPath}) {
 		t.Fatalf("expected the saved conversation kept for /resume and a new one started, got writes %v, conversation %+v", writes, cfg.conversation)
 	}
 }

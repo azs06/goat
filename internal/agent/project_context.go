@@ -1,4 +1,4 @@
-package main
+package agent
 
 import (
 	"fmt"
@@ -11,15 +11,16 @@ import (
 	"github.com/azs06/goat/internal/workspace"
 )
 
-func init() {
-	skills.UserConfigDir = settings.Dir
-}
-
 // Project instructions are notes for the agent kept with the code: AGENTS.md (or
 // GOAT.md, or CLAUDE.md) at the workspace root, plus the user's own
 // ~/.config/goat/AGENTS.md. They go at the start of a conversation's first message
 // rather than into the system prompt, so the cached prompt prefix stays the same for
 // every project and editing them never invalidates it.
+
+// ProjectInstructions returns the instructions to send at the start of a new
+// conversation. goat sets it to InstructionsText when it starts; without it nothing is
+// sent, which keeps the user's own files out of the tests.
+var ProjectInstructions func() string
 
 // projectInstructionFiles are tried in order; the first that exists is used.
 var projectInstructionFiles = []string{"AGENTS.md", "GOAT.md", "CLAUDE.md"}
@@ -62,10 +63,10 @@ func findProjectInstructions() []instructionFile {
 	return found
 }
 
-// projectInstructionsText is the block prepended to a conversation's first message:
+// InstructionsText is the block prepended to a conversation's first message:
 // the instruction files and the state of the git repository. It is "" when there is
 // neither.
-func projectInstructionsText() string {
+func InstructionsText() string {
 	var b strings.Builder
 	if files := findProjectInstructions(); len(files) > 0 {
 		b.WriteString("Instructions for this project, written by the user. Follow them unless the user says otherwise.\n")
@@ -82,9 +83,9 @@ func projectInstructionsText() string {
 	return b.String()
 }
 
-// projectInstructionSources names the instruction files in use, for /status and the
+// InstructionSources names the instruction files in use, for /status and the
 // welcome notice.
-func projectInstructionSources() []string {
+func InstructionSources() []string {
 	var labels []string
 	for _, file := range findProjectInstructions() {
 		labels = append(labels, file.label)

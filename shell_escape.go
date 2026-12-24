@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/textfmt"
@@ -87,7 +88,7 @@ func runShellEscape(ctx context.Context, cfg *config, command string) error {
 	if interrupted {
 		content = "Stopped by the user: " + content
 	}
-	cfg.pendingShell = append(cfg.pendingShell, prepareToolOutputForModel(call.Name, content))
+	cfg.pendingShell = append(cfg.pendingShell, agent.ToolOutputForModel(call.Name, content))
 	if extra := len(cfg.pendingShell) - maxPendingShellRuns; extra > 0 {
 		cfg.pendingShell = cfg.pendingShell[extra:]
 	}

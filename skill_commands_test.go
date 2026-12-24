@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/testutil"
 )
@@ -31,7 +32,7 @@ func TestFirstMessageListsTheSkills(t *testing.T) {
 	writeTestSkill(t, filepath.Join(".claude", "skills"), "review", "description: >\n  Review a change.\n  Use before a PR.\n", "")
 	writeTestSkill(t, filepath.Join(".agents", "skills"), "manual", "description: Only by hand.\ndisable-model-invocation: true\n", "")
 
-	text := projectInstructionsText()
+	text := agent.InstructionsText()
 	want := "<skills>\nSkills you can load with the skill tool when a task matches one:\n- deploy: The user's deploy steps.\n- review: Review a change. Use before a PR.\n</skills>"
 	if !strings.Contains(text, want) {
 		t.Fatalf("expected the skill list, got:\n%s", text)

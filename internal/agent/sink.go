@@ -1,4 +1,4 @@
-package main
+package agent
 
 import (
 	"fmt"
@@ -10,8 +10,8 @@ import (
 	"github.com/azs06/goat/internal/ui"
 )
 
-// agentSink is where a turn shows its work. The main conversation shows it on the
-// terminal; a subagent's turn keeps it for later, and never writes to the terminal.
+// Sink is where a turn shows its work. The main conversation shows it on the terminal; a
+// subagent's turn keeps it for later, and never writes to the terminal.
 //
 // Text gets the reply as it streams, raw: the sink makes control characters safe
 // itself. EndText ends one streamed response, whether or not any text came. Status
@@ -19,7 +19,7 @@ import (
 // is shown with ToolStart and, once it finished, ToolResult; a run_code script's
 // calls come between its own ToolStart and ToolResult. User is a message the user sent
 // partway through the turn, and Notice a line about the turn, such as a retry.
-type agentSink interface {
+type Sink interface {
 	Text(s string)
 	EndText()
 	ToolStart(c provider.ToolCall)
@@ -85,13 +85,13 @@ func (t *terminalSink) Status(label string) {
 }
 
 // isTerminalSink reports whether sink shows the turn on the terminal.
-func isTerminalSink(sink agentSink) bool {
+func isTerminalSink(sink Sink) bool {
 	_, ok := sink.(*terminalSink)
 	return ok
 }
 
 // sinkWarnf warns about a turn: on stderr for the terminal, as a notice otherwise.
-func sinkWarnf(sink agentSink, format string, args ...any) {
+func sinkWarnf(sink Sink, format string, args ...any) {
 	if isTerminalSink(sink) {
 		ui.Warnf(format, args...)
 		return

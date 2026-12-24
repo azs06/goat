@@ -1,18 +1,37 @@
-package main
+package agent
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 	"github.com/openai/openai-go/v3/responses"
 )
+
+func TestInputWaitCountsAgainstTheTurn(t *testing.T) {
+	var waited atomic.Int64
+	waited.Add(int64(time.Second))
+	if got := inputWaited(&waited); got != time.Second {
+		t.Fatalf("got %s", got)
+	}
+	before := inputWaited(nil)
+	t.Cleanup(func() { ui.InputWaitTotal.Add(-int64(time.Second)) })
+	ui.InputWaitTotal.Add(int64(time.Second))
+	if got := inputWaited(nil) - before; got != time.Second {
+		t.Fatalf("the global counter grew by %s", got)
+	}
+}
 
 func TestModelReadsTheRestOfAShortenedOutput(t *testing.T) {
 	workDir := t.TempDir()
@@ -39,7 +58,7 @@ func TestModelReadsTheRestOfAShortenedOutput(t *testing.T) {
 		return replies[len(sent)-1], false, nil
 	}
 
-	if _, err := sendPromptStream(context.Background(), provider.NewOpenAIWith(nil, stream), "run it", conversationState{}, turnOptions{model: provider.DefaultOpenAIModel, effort: provider.DefaultEffort}); err != nil {
+	if _, err := RunTurn(context.Background(), provider.NewOpenAIWith(nil, stream), "run it", State{}, Options{Model: provider.DefaultOpenAIModel, Effort: provider.DefaultEffort}); err != nil {
 		t.Fatal(err)
 	}
 	if len(sent) != 3 {
@@ -70,7 +89,7 @@ func TestReadOutputPartsAreNeverShortenedAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if shown := prepareToolOutputForModel("read_output", out); shown != out {
+	if shown := ToolOutputForModel("read_output", out); shown != out {
 		t.Fatalf("a read_output part was shortened for the model: %d lines, %d chars", strings.Count(out, "\n")+1, len(out))
 	}
 	if tools.ReadOutputMaxLines+2 > maxToolOutputLinesForModel {
@@ -114,9 +133,9 @@ func TestReadOutputWorksAfterMidTurnCompaction(t *testing.T) {
 		}
 	}
 	compacted := false
-	opts := turnOptions{model: provider.DefaultOpenAIModel, effort: provider.DefaultEffort,
-		// Compacting starts a new conversation, as startConversation does.
-		compact: func(context.Context) (provider.Conversation, bool) {
+	opts := Options{Model: provider.DefaultOpenAIModel, Effort: provider.DefaultEffort,
+		// Compacting starts a new conversation, as goat does between tool rounds.
+		Compact: func(context.Context) (provider.Conversation, bool) {
 			if compacted {
 				return provider.Conversation{}, false
 			}
@@ -126,7 +145,7 @@ func TestReadOutputWorksAfterMidTurnCompaction(t *testing.T) {
 			return provider.Conversation{Provider: provider.OpenAI}, true
 		},
 	}
-	if _, err := sendPromptStream(context.Background(), provider.NewOpenAIWith(nil, stream), "run it", conversationState{}, opts); err != nil {
+	if _, err := RunTurn(context.Background(), provider.NewOpenAIWith(nil, stream), "run it", State{}, opts); err != nil {
 		t.Fatal(err)
 	}
 	if !compacted || len(sent) != 3 {
@@ -139,5 +158,120 @@ func TestReadOutputWorksAfterMidTurnCompaction(t *testing.T) {
 	}
 	if strings.Contains(sent[2], "there is no output") {
 		t.Errorf("the carried number no longer finds its output:\n%s", sent[2])
+	}
+}
+
+func TestOutputNumberIsUniqueUnderConcurrency(t *testing.T) {
+	chdirForTest(t, t.TempDir())
+	const goroutines, each = 8, 10
+	numbers := make(chan int, goroutines*each)
+	var wg sync.WaitGroup
+	for g := range goroutines {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			opts := Options{ConversationID: fmt.Sprint("c-", g), ParentID: "c-main"}
+			for i := range each {
+				response := fmt.Sprintf("r%d-%d", g, i)
+				opts.record(history.Entry{Type: "tool_call", ToolName: "read_file", ResponseID: response})
+				n, ok := history.RecordOutput(opts.stamp(history.Entry{Type: "tool_output", ToolName: "read_file", Content: response, ResponseID: response, Status: "ok"}), ui.Warnf)
+				if !ok {
+					t.Error("expected a number")
+					return
+				}
+				// The number names this goroutine's output.
+				if _, content, err := toolOutputs(ui.Warnf)(n); err != nil || content != response {
+					t.Errorf("output %d: got %q %v, want %q", n, content, err, response)
+				}
+				numbers <- n
+			}
+		}()
+	}
+	wg.Wait()
+	close(numbers)
+	var got []int
+	for n := range numbers {
+		got = append(got, n)
+	}
+	slices.Sort(got)
+	for i, n := range got {
+		if n != i+1 {
+			t.Fatalf("expected the numbers 1 to %d once each, got %v", goroutines*each, got)
+		}
+	}
+	if len(got) != goroutines*each {
+		t.Fatalf("got %d numbers", len(got))
+	}
+}
+
+func TestRunTurnTruncatesLargeRunBashToolOutputForModel(t *testing.T) {
+	workDir := t.TempDir()
+	chdirForTest(t, workDir)
+
+	command := "i=1; while [ $i -le 260 ]; do printf 'line-%03d\\n' \"$i\"; i=$((i+1)); done"
+	argumentsJSON, err := json.Marshal(map[string]string{
+		"command": command,
+		"workdir": ".",
+	})
+	if err != nil {
+		t.Fatalf("marshal run_bash arguments: %v", err)
+	}
+
+	responsesToReturn := []*responses.Response{
+		{
+			ID: "resp-1",
+			Output: []responses.ResponseOutputItemUnion{
+				testutil.OutputItem(t, fmt.Sprintf(`{"type":"function_call","name":"run_bash","call_id":"call-1","arguments":%q}`, string(argumentsJSON))),
+			},
+		},
+		{
+			ID: "resp-2",
+			Output: []responses.ResponseOutputItemUnion{
+				testutil.OutputItem(t, `{"type":"message","id":"msg-1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]}`),
+			},
+		},
+	}
+
+	var receivedParams []responses.ResponseNewParams
+	stream := func(ctx context.Context, params responses.ResponseNewParams, onText func(string)) (*responses.Response, bool, error) {
+		receivedParams = append(receivedParams, params)
+		index := len(receivedParams) - 1
+		if index >= len(responsesToReturn) {
+			t.Fatalf("unexpected streamed response request %d", index+1)
+		}
+		return responsesToReturn[index], false, nil
+	}
+
+	conv, err := RunTurn(context.Background(), provider.NewOpenAIWith(nil, stream), "run a large bash command", State{}, Options{Model: provider.DefaultOpenAIModel, Effort: provider.DefaultEffort})
+	if err != nil {
+		t.Fatalf("sendPromptStream returned error: %v", err)
+	}
+	if conv.Conversation.ResponseID != "resp-2" {
+		t.Fatalf("expected resp-2, got %q", conv.Conversation.ResponseID)
+	}
+	if len(receivedParams) != 2 {
+		t.Fatalf("expected 2 streamed response requests, got %d", len(receivedParams))
+	}
+	if len(receivedParams[1].Input.OfInputItemList) != 1 {
+		t.Fatalf("expected one tool output in second request, got %d", len(receivedParams[1].Input.OfInputItemList))
+	}
+
+	toolOutputJSON, err := json.Marshal(receivedParams[1].Input.OfInputItemList[0])
+	if err != nil {
+		t.Fatalf("marshal tool output: %v", err)
+	}
+
+	toolOutputText := string(toolOutputJSON)
+	if !strings.Contains(toolOutputText, `"call_id":"call-1"`) {
+		t.Fatalf("expected second request to include tool output for call-1, got %s", toolOutputJSON)
+	}
+	if !strings.Contains(toolOutputText, "omitted for token safety") {
+		t.Fatalf("expected tool output to be truncated for token safety, got %s", toolOutputJSON)
+	}
+	if !strings.Contains(toolOutputText, "line-001") || !strings.Contains(toolOutputText, "line-260") {
+		t.Fatalf("expected truncated output to preserve the start and end of the command output, got %s", toolOutputJSON)
+	}
+	if strings.Contains(toolOutputText, "line-130") || strings.Contains(toolOutputText, "line-131") {
+		t.Fatalf("expected the middle of the command output to be omitted, got %s", toolOutputJSON)
 	}
 }

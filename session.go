@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -12,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
@@ -19,15 +17,6 @@ import (
 	"github.com/azs06/goat/internal/ui"
 	"github.com/azs06/goat/internal/workspace"
 )
-
-// promptFingerprint identifies the system prompt and tools offered with code mode on
-// or off.
-func promptFingerprint(codeMode bool) string {
-	system, specs := promptFor(codeMode, true)
-	encoded, _ := json.Marshal(specs)
-	sum := sha256.Sum256(append([]byte(system+"\x00"), encoded...))
-	return hex.EncodeToString(sum[:])
-}
 
 func sessionFromConfig(cfg *config) history.Session {
 	model := ""
@@ -38,8 +27,8 @@ func sessionFromConfig(cfg *config) history.Session {
 		ConversationID:     history.ActiveConversationID,
 		Model:              model,
 		Effort:             string(cfg.reasoningEffort),
-		Conversation:       cfg.conversation.conversation,
-		PendingToolResults: cfg.conversation.pendingToolResults,
+		Conversation:       cfg.conversation.Conversation,
+		PendingToolResults: cfg.conversation.PendingToolResults,
 		PromptFingerprint:  cfg.conversationFingerprint(),
 		SavedAt:            time.Now().UTC().Format(time.RFC3339Nano),
 	}
@@ -61,7 +50,7 @@ func saveSession(cfg *config) {
 // archiveSession keeps the current conversation in session.prev.json before it is
 // replaced, so /resume can bring it back.
 func archiveSession(cfg *config) {
-	if cfg.ephemeral || cfg.conversation.conversation.IsEmpty() && len(cfg.conversation.pendingToolResults) == 0 {
+	if cfg.ephemeral || cfg.conversation.Conversation.IsEmpty() && len(cfg.conversation.PendingToolResults) == 0 {
 		return
 	}
 	if err := sessionSaver(history.PreviousSessionPath, sessionFromConfig(cfg)); err != nil {
@@ -71,17 +60,17 @@ func archiveSession(cfg *config) {
 
 // replaceConversation is the one way to start a new conversation: it keeps the old one
 // for /resume and saves the new state. Callers record the switch in the history log.
-func replaceConversation(cfg *config, next conversationState) {
+func replaceConversation(cfg *config, next agent.State) {
 	archiveSession(cfg)
 	startConversation(cfg, next)
 }
 
 // startConversation makes next the current conversation under a new ID and saves it.
-func startConversation(cfg *config, next conversationState) {
+func startConversation(cfg *config, next agent.State) {
 	history.ActiveConversationID = history.NewConversationID()
 	cfg.conversation = next
 	cfg.staleConversation = false
-	cfg.promptFingerprint = promptFingerprint(cfg.codeMode)
+	cfg.promptFingerprint = agent.PromptFingerprint(cfg.codeMode)
 	saveSession(cfg)
 }
 
@@ -91,12 +80,12 @@ func adoptSavedConversation(cfg *config, saved *history.Session) {
 	if history.ActiveConversationID == "" && saved.Conversation.IsEmpty() {
 		history.ActiveConversationID = history.NewConversationID()
 	}
-	cfg.conversation = conversationState{conversation: saved.Conversation, pendingToolResults: saved.PendingToolResults}
+	cfg.conversation = agent.State{Conversation: saved.Conversation, PendingToolResults: saved.PendingToolResults}
 	cfg.staleConversation = conversationIsStale(saved)
 	cfg.promptFingerprint = saved.PromptFingerprint
 	if saved.Conversation.IsEmpty() {
 		// Nothing was built yet, so whatever comes next is built with the current prompt.
-		cfg.promptFingerprint = promptFingerprint(cfg.codeMode)
+		cfg.promptFingerprint = agent.PromptFingerprint(cfg.codeMode)
 	}
 }
 
@@ -104,7 +93,7 @@ func adoptSavedConversation(cfg *config, saved *history.Session) {
 // so saving a stale conversation never makes it look current.
 func (c *config) conversationFingerprint() string {
 	if c.promptFingerprint == "" {
-		return promptFingerprint(c.codeMode)
+		return agent.PromptFingerprint(c.codeMode)
 	}
 	return c.promptFingerprint
 }
@@ -114,7 +103,7 @@ func (c *config) conversationFingerprint() string {
 // OpenAI resends both every request.
 func conversationIsStale(saved *history.Session) bool {
 	fingerprint := saved.PromptFingerprint
-	return len(saved.Conversation.Messages) > 0 && fingerprint != "" && fingerprint != promptFingerprint(false) && fingerprint != promptFingerprint(true)
+	return len(saved.Conversation.Messages) > 0 && fingerprint != "" && fingerprint != agent.PromptFingerprint(false) && fingerprint != agent.PromptFingerprint(true)
 }
 
 // restoreSavedConversation sets up the conversation a start begins with. Unless -c
@@ -145,7 +134,7 @@ func restoreSavedConversation(cfg *config, saved *history.Session) {
 				// Continue the last OpenAI conversation in the history log, under the
 				// history scope it was recorded in (none, from before sessions existed).
 				history.ActiveConversationID = conversationID
-				cfg.conversation.conversation = provider.Conversation{Provider: provider.OpenAI, ResponseID: responseID}
+				cfg.conversation.Conversation = provider.Conversation{Provider: provider.OpenAI, ResponseID: responseID}
 				return
 			}
 		}
@@ -182,7 +171,7 @@ func restoreSavedConversation(cfg *config, saved *history.Session) {
 		return
 	}
 
-	startConversation(cfg, conversationState{})
+	startConversation(cfg, agent.State{})
 	if err := provider.Unavailable(saved.Conversation.Provider); err == nil {
 		fmt.Println(ui.FormatNotice(fmt.Sprintf("The saved %s conversation does not carry over to %s; it was kept, and /resume restores it.", saved.Model, cfg.model)))
 	} else {
@@ -206,7 +195,7 @@ func startNewConversation(cfg *config, saved *history.Session) {
 		return
 	}
 	cfg.keptPrevious = true
-	startConversation(cfg, conversationState{})
+	startConversation(cfg, agent.State{})
 	history.Record(history.Entry{Type: "reset", Provider: cfg.model.Provider})
 }
 
@@ -242,7 +231,7 @@ func commandClear(ctx context.Context, c *config, args []string) error {
 	if err := c.refuseWhileAgentsRun(); err != nil {
 		return err
 	}
-	replaceConversation(c, conversationState{})
+	replaceConversation(c, agent.State{})
 	c.pendingShell, c.agentNotices = nil, nil
 	c.agents.leaveLineage()
 	// The reports marked delivered went to the conversation left behind, or were held

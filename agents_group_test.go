@@ -15,6 +15,7 @@ import (
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
+	"github.com/azs06/goat/internal/ui"
 	"go.uber.org/goleak"
 )
 
@@ -116,7 +117,7 @@ func TestSpawnsOfOneResponseRunAtTheSameTime(t *testing.T) {
 		read := fmt.Sprintf("f%d.txt", n)
 		var labeled int
 		for _, line := range strings.Split(out, "\n") {
-			if strings.HasPrefix(line, fmt.Sprintf("%sa%d ", nestedIndent, n)) && strings.Contains(line, read) {
+			if strings.HasPrefix(line, fmt.Sprintf("%sa%d ", ui.NestedIndent, n)) && strings.Contains(line, read) {
 				labeled++
 			}
 		}
@@ -124,7 +125,7 @@ func TestSpawnsOfOneResponseRunAtTheSameTime(t *testing.T) {
 		if labeled != 2 {
 			t.Errorf("expected a%d's read of %s shown labeled, header and result once each; got %d lines:\n%s", n, read, labeled, out)
 		}
-		if strings.Count(out, fmt.Sprintf("%sa%d report %d:", nestedIndent, n, n)) != 1 {
+		if strings.Count(out, fmt.Sprintf("%sa%d report %d:", ui.NestedIndent, n, n)) != 1 {
 			t.Errorf("expected a%d's report text shown once:\n%s", n, out)
 		}
 	}
@@ -293,7 +294,7 @@ func TestSingleSpawnIsNotGrouped(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if strings.Contains(out, nestedIndent+"a1 ") {
+	if strings.Contains(out, ui.NestedIndent+"a1 ") {
 		t.Errorf("a single agent's lines are labeled:\n%s", out)
 	}
 	if content := fmt.Sprint(toolResultsOf(t, fake.requests("[[main]]")[1])[0]["content"]); !strings.Contains(content, "report 1:") {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
@@ -166,7 +167,7 @@ func switchModel(ctx context.Context, c *config, raw string) error {
 
 	// opencode-go speaks different APIs to different models; a switch between them
 	// carries the conversation over like a switch of provider.
-	if target.Provider == c.model.Provider && c.conversation.conversation.Fits(target) {
+	if target.Provider == c.model.Provider && c.conversation.Conversation.Fits(target) {
 		c.model = target
 		saveSession(c)
 		fmt.Println(ui.FormatSuccess(fmt.Sprintf("Switched to %s; the conversation continues.", target)))
@@ -174,7 +175,7 @@ func switchModel(ctx context.Context, c *config, raw string) error {
 		return nil
 	}
 
-	if c.conversation.conversation.IsEmpty() && len(c.conversation.pendingToolResults) == 0 {
+	if c.conversation.Conversation.IsEmpty() && len(c.conversation.PendingToolResults) == 0 {
 		c.model = target
 		saveSession(c)
 		fmt.Println(ui.FormatSuccess(fmt.Sprintf("Switched to %s.", target)))
@@ -183,7 +184,7 @@ func switchModel(ctx context.Context, c *config, raw string) error {
 	}
 
 	fmt.Println(ui.FormatNotice(fmt.Sprintf("Carrying the conversation over to %s...", target)))
-	next, summary, err := compactConversation(ctx, p, target.ID, "")
+	next, summary, err := agent.Compact(ctx, p, target.ID, "")
 	if err != nil {
 		return fmt.Errorf("could not carry the conversation over to %s, so the model was not changed: %w (use /clear first to switch without it)", target, err)
 	}
@@ -314,7 +315,7 @@ func carryOverToModel(c *config, target provider.Model, next provider.Conversati
 	// The conversation goes on under a new id; its agents still report to it.
 	previousConversation := history.ActiveConversationID
 	// Text a failed request carried goes on with the conversation, as through a compaction.
-	startConversation(c, conversationState{conversation: next, pendingText: c.conversation.pendingText})
+	startConversation(c, agent.State{Conversation: next, PendingText: c.conversation.PendingText})
 	c.agents.carryLineage(previousConversation)
 	c.agents.forgetDelivered()
 	recordCompactionSeed(c, next, summary)

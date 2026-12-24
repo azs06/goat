@@ -10,12 +10,12 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
-	"github.com/azs06/goat/internal/tools"
 	"github.com/azs06/goat/internal/ui"
 	"github.com/azs06/goat/internal/workspace"
 )
@@ -27,55 +27,6 @@ import (
 // It comes only from the user's own settings: the shell's GOAT_VERIFY, or config.json's
 // "verify", which maps workspaces to commands. Never from the workspace itself, so a
 // cloned repository cannot get a command run without the user's approval.
-
-// maxVerifyRuns is how often one turn runs the verify command before goat stops and
-// leaves the failure to the user.
-const maxVerifyRuns = 3
-
-// verifyFailedNote starts the message the model gets when the verify command fails.
-const verifyFailedNote = "[goat ran the user's verify command after your changes, and it failed. Fix what it reports, then finish your turn; goat runs it again when you stop. If the failure has nothing to do with your changes, or you cannot fix it, say so and stop without changing anything.]"
-
-// changesWorkspace reports whether a tool call may have changed the workspace: anything
-// but a read-only tool or a preview. run_bash and run_code always count: they take no
-// preview, so a "preview" argument given to them is ignored and the command still runs.
-//
-// Only a general subagent can change anything: spawning one counts, and so does a
-// message to one, which starts or steers its work. modeOf gives a subagent's mode;
-// without it a message counts for nothing, since there is no agent to send it to.
-func changesWorkspace(call provider.ToolCall, modeOf func(id string) (string, bool)) bool {
-	switch call.Name {
-	case tools.SpawnAgent:
-		var args struct {
-			Mode string `json:"mode"`
-		}
-		_ = json.Unmarshal([]byte(call.Arguments), &args)
-		return strings.EqualFold(strings.TrimSpace(args.Mode), tools.AgentModeGeneral)
-	case tools.SendMessage:
-		var args struct {
-			Agent string `json:"agent"`
-		}
-		if json.Unmarshal([]byte(call.Arguments), &args) != nil || modeOf == nil {
-			return false
-		}
-		mode, ok := modeOf(strings.TrimSpace(args.Agent))
-		return ok && mode == tools.AgentModeGeneral
-	case tools.StopAgent, tools.AgentStatus, tools.WaitAgents:
-		return false
-	}
-	switch tools.PlanModePolicyFor(call.Name) {
-	case tools.PlanModeAllowed:
-		return false
-	case tools.PlanModeBlocked, tools.PlanModePerCall:
-		return true
-	}
-	var args struct {
-		Preview bool `json:"preview"`
-	}
-	return json.Unmarshal([]byte(call.Arguments), &args) != nil || !args.Preview
-}
-
-// errVerifyFailed is returned when the verify command fails and goat runs no more.
-var errVerifyFailed = errors.New("the verify command fails")
 
 // runVerify runs the verify command in the workspace, showing and recording it like a
 // tool call, so /output shows its full output. It returns the command's output and
@@ -115,7 +66,7 @@ func verifyGate() func(ctx context.Context) (string, error) {
 		if err != nil || passed {
 			return "", err
 		}
-		return verifyFailedNote + "\n\nCommand: " + command + "\n" + prepareToolOutputForModel(ui.VerifyToolName, output), nil
+		return agent.VerifyFailedNote + "\n\nCommand: " + command + "\n" + agent.ToolOutputForModel(ui.VerifyToolName, output), nil
 	}
 }
 
@@ -128,7 +79,7 @@ func commandVerify(ctx context.Context, c *config, args []string) error {
 			return nil
 		}
 		fmt.Println("Verify command: " + textfmt.EscapeControls(command) + style.Muted.Render(" ("+source+")"))
-		fmt.Println(style.Muted.Render(fmt.Sprintf("goat runs it when a turn that changed something ends, for up to %s, and sends a failure back to the model (at most %d runs a turn). While a general subagent is still running it waits, and runs when the next turn ends. /verify run runs it now; /verify off removes it.", settings.VerifyTimeout(), maxVerifyRuns)))
+		fmt.Println(style.Muted.Render(fmt.Sprintf("goat runs it when a turn that changed something ends, for up to %s, and sends a failure back to the model (at most %d runs a turn). While a general subagent is still running it waits, and runs when the next turn ends. /verify run runs it now; /verify off removes it.", settings.VerifyTimeout(), agent.MaxVerifyRuns)))
 		return nil
 	}
 
@@ -141,7 +92,7 @@ func commandVerify(ctx context.Context, c *config, args []string) error {
 			if _, passed, err := runVerify(ctx, command); err != nil {
 				return err
 			} else if !passed {
-				return errVerifyFailed
+				return agent.ErrVerifyFailed
 			}
 			return nil
 		}
@@ -191,41 +142,4 @@ func saveVerifyCommand(command string) error {
 	}
 	fmt.Println(ui.FormatSuccess(message) + style.Muted.Render(" Saved in "+textfmt.DisplayPath(settings.ConfigPath())+"."))
 	return nil
-}
-
-// verifyState is what the verify gate knows about one turn.
-type verifyState struct {
-	// changed is whether a tool call since the last verify run may have changed the
-	// workspace.
-	changed bool
-	// runs counts the turn's verify runs, and failed is whether the latest one failed.
-	runs   int
-	failed bool
-}
-
-// verifyTurn runs the verify command for a turn the model just finished. It returns the
-// message to send the model when the command failed and the turn should go on, or ""
-// when the turn is done. It stops with an error once the command has failed
-// maxVerifyRuns times, when the model stopped after a failure without changing
-// anything, or when the turn is out of rounds.
-func verifyTurn(ctx context.Context, opts turnOptions, state *verifyState, round int) (string, error) {
-	if !state.changed {
-		return "", fmt.Errorf("%w, and the model stopped without changing anything; /output shows its output", errVerifyFailed)
-	}
-	state.changed = false
-	state.runs++
-	failure, err := opts.verify(ctx)
-	if err != nil {
-		return "", err
-	}
-	state.failed = failure != ""
-	switch {
-	case failure == "":
-		return "", nil
-	case state.runs >= maxVerifyRuns:
-		return "", fmt.Errorf("%w after %d runs this turn; /output shows its output", errVerifyFailed, state.runs)
-	case maxToolRounds() > 0 && round >= maxToolRounds():
-		return "", fmt.Errorf("%w, and the turn is out of tool rounds; send another message to let the agent continue", errVerifyFailed)
-	}
-	return failure, nil
 }

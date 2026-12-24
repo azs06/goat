@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/subagent"
@@ -71,45 +71,6 @@ func TestAnInterruptedWaitLeavesTheReportsForTheModel(t *testing.T) {
 	}
 }
 
-// Steered messages and agents' reports taken partway through a turn go again with the
-// next request when the request that carried them fails.
-func TestMidTurnTextSurvivesAFailedRequest(t *testing.T) {
-	chdirForTest(t, t.TempDir())
-	fake := testutil.NewFakeAnthropic(t,
-		testutil.NewSSE("msg_1").ToolUse("toolu_1", "read_dir", `{"path":"."}`).Stop("tool_use", ""),
-		testutil.NewSSE("msg_2").Text("Done.").Stop("end_turn", ""),
-	)
-	var requests atomic.Int32
-	fake.Reject = func(map[string]any) (int, string, bool) {
-		if requests.Add(1) == 2 {
-			return 400, `{"type":"error","error":{"type":"invalid_request_error","message":"flaky"}}`, true
-		}
-		return 0, "", false
-	}
-	steering, notices := "STEERED MESSAGE", "AGENT REPORT"
-	opts := turnOptions{
-		model:        "claude-opus-5-5",
-		effort:       provider.EffortMedium,
-		takeSteering: func() string { text := steering; steering = ""; return text },
-		takeNotices:  func() string { text := notices; notices = ""; return text },
-	}
-	p := fake.Provider(true)
-	state, err := sendPromptStream(context.Background(), p, "list files", conversationState{}, opts)
-	if err == nil {
-		t.Fatal("the second request should fail")
-	}
-	if !strings.Contains(state.pendingText, "STEERED MESSAGE") || !strings.Contains(state.pendingText, "AGENT REPORT") {
-		t.Fatalf("the failed request's text should be kept: %q", state.pendingText)
-	}
-	if _, err := sendPromptStream(context.Background(), p, "go on", state, opts); err != nil {
-		t.Fatal(err)
-	}
-	third := fake.Request(2).Raw
-	if !strings.Contains(third, "STEERED MESSAGE") || !strings.Contains(third, "AGENT REPORT") || !strings.Contains(third, "go on") {
-		t.Fatalf("the next request should carry the text again: %.2000s", third)
-	}
-}
-
 // A report that went with a prompt between turns is in main's history, so a summary
 // of the conversation keeps it.
 func TestBetweenTurnReportsAreInTheHistory(t *testing.T) {
@@ -129,7 +90,7 @@ func TestBetweenTurnReportsAreInTheHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if source := buildCompactionSource(entries); !strings.Contains(source, "histreport-7c1f") {
+	if source := agent.CompactionSource(entries); !strings.Contains(source, "histreport-7c1f") {
 		t.Fatalf("the report should be in the conversation's history:\n%s", source)
 	}
 }
@@ -155,9 +116,9 @@ func TestPendingTextSurvivesCompactionAndModelSwitch(t *testing.T) {
 			carryOverToModel(cfg, cfg.model, provider.Conversation{Provider: provider.Anthropic}, "summary")
 		}},
 	} {
-		cfg.conversation.pendingText = "owed report"
+		cfg.conversation.PendingText = "owed report"
 		captureTerminal(t, step.run)
-		if got := cfg.conversation.pendingText; got != "owed report" {
+		if got := cfg.conversation.PendingText; got != "owed report" {
 			t.Fatalf("%s dropped the carried text: %q", step.name, got)
 		}
 	}
@@ -166,7 +127,7 @@ func TestPendingTextSurvivesCompactionAndModelSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if got := cfg.conversation.pendingText; got != "" {
+	if got := cfg.conversation.PendingText; got != "" {
 		t.Fatalf("/clear should drop the carried text: %q", got)
 	}
 }
@@ -303,15 +264,5 @@ func TestWaitGivesTheReportAgainAfterCompaction(t *testing.T) {
 	})
 	if !strings.Contains(waited, "the findings") || strings.Contains(waited, "delivered above") {
 		t.Fatalf("the report should be given again: %q", waited)
-	}
-}
-
-// A subagent is told that only its final message reaches the other agent.
-func TestSubagentPromptSaysTheFinalMessageIsTheReport(t *testing.T) {
-	for _, codeMode := range []bool{false, true} {
-		child, _ := promptFor(codeMode, false)
-		if !strings.Contains(child, "Your final message, sent after your last tool call, is the only thing the other agent receives") {
-			t.Errorf("code mode %v: the subagent prompt does not say where the report goes", codeMode)
-		}
 	}
 }

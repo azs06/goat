@@ -27,6 +27,10 @@ func ToolRenderWidth() int {
 	return TerminalWidth()
 }
 
+// NestedIndent goes before the calls a run_code script or a subagent makes, which are
+// drawn under the header of the call that started them.
+const NestedIndent = "  "
+
 // LogToolCallStart prints the "● Name(args)" header for a tool call. The leading blank
 // line separates it from the assistant text or tool block before it.
 func LogToolCallStart(toolCall provider.ToolCall) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
@@ -48,18 +49,18 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 	// are the tool results the latest round produced. Recovery needs both, and after a
 	// compaction partway through the turn the conversation's shape no longer shows them.
 	turnStarted, lastOwed := false, []provider.ToolResult(nil)
-	opts := turnOptions{
-		model:       cfg.model.ID,
-		effort:      cfg.reasoningEffort,
-		planMode:    cfg.planMode,
-		codeMode:    cfg.codeMode,
-		vision:      provider.AcceptsImages(cfg.model),
-		images:      userImages,
-		contextNote: shellContextNote(cfg.pendingShell) + agentNoticesNote(cfg.agentNotices),
+	opts := agent.Options{
+		Model:       cfg.model.ID,
+		Effort:      cfg.reasoningEffort,
+		PlanMode:    cfg.planMode,
+		CodeMode:    cfg.codeMode,
+		Vision:      provider.AcceptsImages(cfg.model),
+		Images:      userImages,
+		ContextNote: shellContextNote(cfg.pendingShell) + agentNoticesNote(cfg.agentNotices),
 		// Save after every tool round and whatever the outcome, so a crash or Ctrl-C
 		// never loses work the model already did.
-		checkpoint: func(state conversationState) {
-			turnStarted, lastOwed = true, state.pendingToolResults
+		Checkpoint: func(state agent.State) {
+			turnStarted, lastOwed = true, state.PendingToolResults
 			cfg.conversation = state
 			cfg.pendingShell, cfg.agentNotices = nil, nil
 			saveSession(cfg)
@@ -71,7 +72,7 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 		},
 		// A long tool loop can outgrow the threshold before the turn ends; checked after
 		// each round's checkpoint, so cfg holds the round's state.
-		compact: func(ctx context.Context) (provider.Conversation, bool) {
+		Compact: func(ctx context.Context) (provider.Conversation, bool) {
 			if !midTurnCompaction {
 				return provider.Conversation{}, false
 			}
@@ -79,14 +80,14 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 				justCompacted = false
 				if entries, err := history.Load(); err == nil {
 					threshold, _ := autoCompactThreshold(cfg)
-					if over, _ := shouldAutoCompactConversation(entries, threshold); over {
+					if over, _ := agent.ShouldCompact(entries, threshold); over {
 						midTurnCompaction = false
 						ui.Warnf("the conversation is still over the auto-compact threshold right after compacting; not compacting again this turn")
 						return provider.Conversation{}, false
 					}
 				}
 			}
-			compacted, err := maybeAutoCompactConversation(ctx, cfg, midTurnCompactionFocus, "")
+			compacted, err := maybeAutoCompactConversation(ctx, cfg, agent.MidTurnFocus, "")
 			if err != nil {
 				midTurnCompaction = false
 				if ctx.Err() == nil {
@@ -95,31 +96,31 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 				return provider.Conversation{}, false
 			}
 			justCompacted = compacted
-			return cfg.conversation.conversation, compacted
+			return cfg.conversation.Conversation, compacted
 		},
 	}
 	defer saveSession(cfg)
 	if cfg.approver != nil {
-		opts.approveBash = cfg.approver.Approve
+		opts.ApproveBash = cfg.approver.Approve
 	}
 	if cfg.agents != nil {
-		opts.agents = cfg.agents
-		opts.agentMode = cfg.agents.agentMode
-		opts.serveAgents = func(ctx context.Context) {
+		opts.Agents = cfg.agents
+		opts.AgentMode = cfg.agents.agentMode
+		opts.ServeAgents = func(ctx context.Context) {
 			cfg.agents.serveApprovals(ctx, cfg)
 			// A pause for the commands typed meanwhile, before the queued text steers.
 			cfg.agents.serveMidTurn(ctx)
 		}
-		opts.takeNotices = cfg.agents.turnNotices
+		opts.TakeNotices = cfg.agents.turnNotices
 		// /plan can run at the turn's pauses; the next tool call follows it.
-		opts.livePlanMode = cfg.agents.mainPlanMode.Load
+		opts.LivePlanMode = cfg.agents.mainPlanMode.Load
 	}
 	// While a general subagent still works, the check waits for a later turn.
 	if gate := cfg.agents.deferVerify(verifyGate(), &cfg.verifyPending); gate != nil {
 		// /plan can change mode partway through the turn, so the check follows the mode
 		// when the turn ends. In plan mode nothing runs, and what changed before /plan
 		// turned it on is checked when a later turn ends outside plan mode.
-		opts.verify = func(ctx context.Context) (string, error) {
+		opts.Verify = func(ctx context.Context) (string, error) {
 			if cfg.planMode {
 				cfg.verifyPending = true
 				return "", nil
@@ -129,43 +130,43 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 	}
 	// The retry after compacting below is the same turn. A check put off by an
 	// earlier turn runs when this one ends.
-	opts.verified = &verifyState{changed: cfg.verifyPending && opts.verify != nil}
+	opts.Verified = &agent.VerifyState{Changed: cfg.verifyPending && opts.Verify != nil}
 	// Messages queued while the turn works go to the model with the next tool results,
 	// and the commands of midTurnCommands run at the turn's pauses.
 	if cfg.interactive && style.Enabled() {
-		opts.takeSteering = ui.TakeQueuedText
+		opts.TakeSteering = ui.TakeQueuedText
 		if cfg.agents != nil {
 			defer ui.BeginMidTurn()()
 		}
 	}
 
-	sent := cfg.conversation.conversation
-	next, err := sendPromptStream(ctx, p, prompt, cfg.conversation, opts)
+	sent := cfg.conversation.Conversation
+	next, err := agent.RunTurn(ctx, p, prompt, cfg.conversation, opts)
 	cfg.conversation = next
-	if err == nil || conversationMoved(sent, next.conversation) {
+	if err == nil || conversationMoved(sent, next.Conversation) {
 		// The ! output went with this message, which the model has now seen. A request
 		// that failed outright keeps it for /retry.
 		cfg.pendingShell, cfg.agentNotices = nil, nil
 	}
-	if err == nil || !provider.IsThinkingBindingError(err) && !errors.Is(err, errContextExceeded) {
+	if err == nil || !provider.IsThinkingBindingError(err) && !errors.Is(err, agent.ErrContextExceeded) {
 		return err
 	}
 
 	// The API no longer accepts this conversation's thinking blocks, or it outgrew the
 	// model's window. Carry it over in a summary and try once more. A turn the model had
 	// already started goes on from where it was instead of starting over.
-	moved := turnStarted || conversationMoved(sent, next.conversation)
-	owed := next.pendingToolResults
+	moved := turnStarted || conversationMoved(sent, next.Conversation)
+	owed := next.PendingToolResults
 	if len(owed) == 0 && turnStarted {
 		// A request after compacting partway through carried them as text.
 		owed = lastOwed
 	}
-	if errors.Is(err, errContextExceeded) && !moved && int64(len([]rune(prompt)))/charsPerTokenEstimate >= contextBudget(cfg) {
+	if errors.Is(err, agent.ErrContextExceeded) && !moved && agent.EstimateTokens(prompt) >= agent.ContextBudget(modelLimits(cfg)) {
 		// No summary makes room for a prompt that does not fit by itself.
 		return fmt.Errorf("%w: the prompt itself is too big for this model; shorten it", err)
 	}
 	fmt.Fprintln(ui.ActivityOut, ui.FormatNotice("The conversation could not be continued as-is; compacting it and retrying."))
-	summaryConversation, summary, compactErr := compactConversation(ctx, p, cfg.model.ID, "")
+	summaryConversation, summary, compactErr := agent.Compact(ctx, p, cfg.model.ID, "")
 	if compactErr != nil {
 		return fmt.Errorf("%w (compacting it failed too: %v; use /clear)", err, compactErr)
 	}
@@ -175,16 +176,16 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 	if moved {
 		// The note, any ! output and the prompt's images went with the turn's first
 		// request. The retry carries the owed results as text, so their images go with it.
-		opts.contextNote = ""
-		opts.images = resultImages(owed)
+		opts.ContextNote = ""
+		opts.Images = agent.ResultImages(owed)
 	}
-	sent = cfg.conversation.conversation
-	next, err = sendPromptStream(ctx, p, recoveryPromptText(prompt, moved, owed), cfg.conversation, opts)
+	sent = cfg.conversation.Conversation
+	next, err = agent.RunTurn(ctx, p, agent.RecoveryPrompt(prompt, moved, owed), cfg.conversation, opts)
 	cfg.conversation = next
-	if err == nil || conversationMoved(sent, next.conversation) {
+	if err == nil || conversationMoved(sent, next.Conversation) {
 		cfg.pendingShell, cfg.agentNotices = nil, nil
 	}
-	if errors.Is(err, errContextExceeded) {
+	if errors.Is(err, agent.ErrContextExceeded) {
 		return fmt.Errorf("%w even after compacting; shorten the prompt, or start over with /clear", err)
 	}
 	return err

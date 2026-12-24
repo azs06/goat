@@ -395,15 +395,15 @@ func renderAgentLogEntry(entry history.Entry) string {
 		}
 		return renderAgentEvent(subagent.Event{Kind: subagent.EventText, Text: textfmt.EscapeControls(entry.Content)})
 	case "tool_call":
-		return textfmt.Indent(ui.RenderToolHeader(call, ui.ToolRenderWidth()-len(nestedIndent)), nestedIndent) + "\n"
+		return textfmt.Indent(ui.RenderToolHeader(call, ui.ToolRenderWidth()-len(ui.NestedIndent)), ui.NestedIndent) + "\n"
 	case "tool_output":
 		var err error
 		if entry.Status != "" && entry.Status != "ok" {
 			err = errors.New(entry.Status)
 		}
-		return textfmt.Indent(ui.RenderToolResult(call, textfmt.EscapeControls(entry.Content), err, 0, ui.ToolRenderWidth()-len(nestedIndent)), nestedIndent) + "\n"
+		return textfmt.Indent(ui.RenderToolResult(call, textfmt.EscapeControls(entry.Content), err, 0, ui.ToolRenderWidth()-len(ui.NestedIndent)), ui.NestedIndent) + "\n"
 	case "error":
-		return textfmt.Indent(ui.FormatError(textfmt.EscapeControls(entry.Content)), nestedIndent) + "\n"
+		return textfmt.Indent(ui.FormatError(textfmt.EscapeControls(entry.Content)), ui.NestedIndent) + "\n"
 	}
 	return ""
 }

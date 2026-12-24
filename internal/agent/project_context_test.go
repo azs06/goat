@@ -1,4 +1,4 @@
-package main
+package agent
 
 import (
 	"context"
@@ -22,20 +22,20 @@ func TestProjectInstructionsGoWithTheFirstMessageOnly(t *testing.T) {
 	os.WriteFile("AGENTS.md", []byte("Run go test before finishing."), 0o644)
 	os.WriteFile("CLAUDE.md", []byte("Should not be used when AGENTS.md exists."), 0o644)
 
-	if got := strings.Join(projectInstructionSources(), ","); got != "~/.config/goat/AGENTS.md,AGENTS.md" {
+	if got := strings.Join(InstructionSources(), ","); got != "~/.config/goat/AGENTS.md,AGENTS.md" {
 		t.Fatalf("sources %q", got)
 	}
 
-	previous := projectInstructions
-	projectInstructions = projectInstructionsText
-	t.Cleanup(func() { projectInstructions = previous })
+	previous := ProjectInstructions
+	ProjectInstructions = InstructionsText
+	t.Cleanup(func() { ProjectInstructions = previous })
 
 	fake := testutil.NewFakeAnthropic(t,
 		testutil.NewSSE("msg_1").Text("ok").Stop("end_turn", ""),
 		testutil.NewSSE("msg_2").Text("ok").Stop("end_turn", ""),
 	)
 	p := fake.Provider(true)
-	conv, err := sendPromptStream(context.Background(), p, "hello", conversationState{}, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow})
+	conv, err := RunTurn(context.Background(), p, "hello", State{}, Options{Model: "claude-opus-5-5", Effort: provider.EffortLow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestProjectInstructionsGoWithTheFirstMessageOnly(t *testing.T) {
 	if strings.Contains(first, "Should not be used") {
 		t.Error("expected CLAUDE.md to be skipped when AGENTS.md exists")
 	}
-	if _, err := sendPromptStream(context.Background(), p, "again", conv, turnOptions{model: "claude-opus-5-5", effort: provider.EffortLow}); err != nil {
+	if _, err := RunTurn(context.Background(), p, "again", conv, Options{Model: "claude-opus-5-5", Effort: provider.EffortLow}); err != nil {
 		t.Fatal(err)
 	}
 	second := testutil.MessagesOf(t, fake.Request(1))

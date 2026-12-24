@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
@@ -21,7 +22,7 @@ type config struct {
 	model             provider.Model
 	reasoningEffort   provider.Effort
 	autoCompactTokens int64
-	conversation      conversationState
+	conversation      agent.State
 	// ephemeral is set for a -p run that does not continue the saved conversation, and
 	// for a start that could not keep the saved one for /resume; its session is never
 	// written.

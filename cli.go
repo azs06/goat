@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/terminal"
@@ -198,9 +199,9 @@ func runOneShot(cfg *config, opts cliOptions) int {
 	if !opts.continueSession {
 		cfg.ephemeral = true
 		history.ActiveConversationID = history.NewConversationID()
-		cfg.conversation = conversationState{}
+		cfg.conversation = agent.State{}
 		cfg.staleConversation = false
-		cfg.promptFingerprint = promptFingerprint(cfg.codeMode)
+		cfg.promptFingerprint = agent.PromptFingerprint(cfg.codeMode)
 	}
 
 	ui.ActivityOut = os.Stderr

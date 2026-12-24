@@ -1,4 +1,4 @@
-package main
+package agent
 
 import (
 	"context"
@@ -15,32 +15,7 @@ import (
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
-	"github.com/azs06/goat/internal/ui"
 )
-
-// recordingSink keeps what a turn shows, the way a subagent's sink does.
-type recordingSink struct {
-	mu     sync.Mutex
-	events []string
-}
-
-func (s *recordingSink) add(event string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.events = append(s.events, event)
-}
-
-func (s *recordingSink) Text(text string) { s.add("text:" + text) }
-func (s *recordingSink) EndText()         { s.add("end") }
-func (s *recordingSink) ToolStart(c provider.ToolCall) {
-	s.add("start:" + c.Name)
-}
-func (s *recordingSink) ToolResult(c provider.ToolCall, _ string, err error, _ time.Duration) {
-	s.add(fmt.Sprintf("result:%s:%v", c.Name, err == nil))
-}
-func (s *recordingSink) User(text string)    { s.add("user:" + text) }
-func (s *recordingSink) Notice(text string)  { s.add("notice:" + text) }
-func (s *recordingSink) Status(label string) { s.add("status:" + label) }
 
 func TestSinkTurnWritesNothingToTheTerminal(t *testing.T) {
 	chdirForTest(t, t.TempDir())
@@ -64,10 +39,10 @@ func TestSinkTurnWritesNothingToTheTerminal(t *testing.T) {
 	sink := &recordingSink{}
 	var waited atomic.Int64
 	steered := false
-	opts := turnOptions{
-		model: "claude-opus-5-5", effort: provider.EffortLow, codeMode: true,
-		conversationID: "c-child", parentID: "c-main", sink: sink, inputWait: &waited,
-		takeSteering: func() string {
+	opts := Options{
+		Model: "claude-opus-5-5", Effort: provider.EffortLow, CodeMode: true,
+		ConversationID: "c-child", ParentID: "c-main", Sink: sink, InputWait: &waited,
+		TakeSteering: func() string {
 			if steered {
 				return ""
 			}
@@ -76,7 +51,7 @@ func TestSinkTurnWritesNothingToTheTerminal(t *testing.T) {
 		},
 	}
 	out := captureTerminal(t, func() {
-		if _, err := sendPromptStream(context.Background(), fake.Provider(true), "look around", conversationState{}, opts); err != nil {
+		if _, err := RunTurn(context.Background(), fake.Provider(true), "look around", State{}, opts); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -128,59 +103,32 @@ func TestTerminalSinkEndsPlainTextWithANewline(t *testing.T) {
 	}
 }
 
-func TestRecordToolOutputNumberedIsUniqueUnderConcurrency(t *testing.T) {
-	chdirForTest(t, t.TempDir())
-	const goroutines, each = 8, 10
-	numbers := make(chan int, goroutines*each)
-	var wg sync.WaitGroup
-	for g := range goroutines {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			opts := turnOptions{conversationID: fmt.Sprint("c-", g), parentID: "c-main"}
-			for i := range each {
-				response := fmt.Sprintf("r%d-%d", g, i)
-				opts.record(history.Entry{Type: "tool_call", ToolName: "read_file", ResponseID: response})
-				n, ok := history.RecordOutput(opts.stamp(history.Entry{Type: "tool_output", ToolName: "read_file", Content: response, ResponseID: response, Status: "ok"}), ui.Warnf)
-				if !ok {
-					t.Error("expected a number")
-					return
-				}
-				// The number names this goroutine's output.
-				if _, content, err := toolOutputs(ui.Warnf)(n); err != nil || content != response {
-					t.Errorf("output %d: got %q %v, want %q", n, content, err, response)
-				}
-				numbers <- n
-			}
-		}()
-	}
-	wg.Wait()
-	close(numbers)
-	var got []int
-	for n := range numbers {
-		got = append(got, n)
-	}
-	slices.Sort(got)
-	for i, n := range got {
-		if n != i+1 {
-			t.Fatalf("expected the numbers 1 to %d once each, got %v", goroutines*each, got)
-		}
-	}
-	if len(got) != goroutines*each {
-		t.Fatalf("got %d numbers", len(got))
-	}
+// recordingSink keeps what a turn shows, the way a subagent's sink does.
+type recordingSink struct {
+	mu     sync.Mutex
+	events []string
 }
 
-func TestInputWaitCountsAgainstTheTurn(t *testing.T) {
-	var waited atomic.Int64
-	waited.Add(int64(time.Second))
-	if got := inputWaited(&waited); got != time.Second {
-		t.Fatalf("got %s", got)
-	}
-	before := inputWaited(nil)
-	t.Cleanup(func() { ui.InputWaitTotal.Add(-int64(time.Second)) })
-	ui.InputWaitTotal.Add(int64(time.Second))
-	if got := inputWaited(nil) - before; got != time.Second {
-		t.Fatalf("the global counter grew by %s", got)
-	}
+func (s *recordingSink) add(event string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, event)
 }
+
+func (s *recordingSink) Text(text string) { s.add("text:" + text) }
+
+func (s *recordingSink) EndText() { s.add("end") }
+
+func (s *recordingSink) ToolStart(c provider.ToolCall) {
+	s.add("start:" + c.Name)
+}
+
+func (s *recordingSink) ToolResult(c provider.ToolCall, _ string, err error, _ time.Duration) {
+	s.add(fmt.Sprintf("result:%s:%v", c.Name, err == nil))
+}
+
+func (s *recordingSink) User(text string) { s.add("user:" + text) }
+
+func (s *recordingSink) Notice(text string) { s.add("notice:" + text) }
+
+func (s *recordingSink) Status(label string) { s.add("status:" + label) }

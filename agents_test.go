@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/subagent"
@@ -281,7 +282,7 @@ func TestSubagentsRunBesideTheMainTurn(t *testing.T) {
 	if got := history.ActiveEntries(entries); len(got) != len(mainOnly) {
 		t.Errorf("main's conversation has %d entries, want %d", len(got), len(mainOnly))
 	}
-	if estimateConversationTokens(entries) != estimateConversationTokens(mainOnly) {
+	if agent.EstimateConversationTokens(entries) != agent.EstimateConversationTokens(mainOnly) {
 		t.Error("the children's entries count toward main's token estimate")
 	}
 	sessionsMu.Lock()
@@ -455,7 +456,7 @@ func TestSubagentApprovalsAreAskedOnMainForEachAgent(t *testing.T) {
 	cfg.input = ui.NewLineReader(input)
 	cfg.approver = &ui.Approver{Input: cfg.input, Interactive: true}
 
-	// spawnAndServe runs a foreground agent: the spawn itself answers its approvals.
+	// spawn runs a foreground agent: the spawn itself answers its approvals.
 	spawn := func(label, prompt string) string {
 		var report string
 		out := captureTerminal(t, func() {
@@ -701,50 +702,6 @@ func TestBackgroundIsForcedForegroundWithoutATerminal(t *testing.T) {
 	})
 	if !strings.Contains(report, "ran in the foreground") || !strings.Contains(report, "fg report") {
 		t.Errorf("unexpected report %q", report)
-	}
-}
-
-func TestChangesWorkspaceForSubagentTools(t *testing.T) {
-	modes := map[string]string{"a1": tools.AgentModeExplore, "a2": tools.AgentModeGeneral}
-	modeOf := func(id string) (string, bool) { mode, ok := modes[id]; return mode, ok }
-	for _, test := range []struct {
-		name, args string
-		want       bool
-	}{
-		{tools.SpawnAgent, `{"prompt":"x"}`, false},
-		{tools.SpawnAgent, `{"prompt":"x","mode":"explore"}`, false},
-		{tools.SpawnAgent, `{"prompt":"x","mode":"general"}`, true},
-		{tools.SendMessage, `{"agent":"a1","message":"x"}`, false},
-		{tools.SendMessage, `{"agent":"a2","message":"x"}`, true},
-		{tools.SendMessage, `{"agent":"a9","message":"x"}`, false},
-		{tools.StopAgent, `{"agent":"a2"}`, false},
-		{tools.AgentStatus, `{}`, false},
-		{tools.WaitAgents, `{}`, false},
-	} {
-		if got := changesWorkspace(provider.ToolCall{Name: test.name, Arguments: test.args}, modeOf); got != test.want {
-			t.Errorf("%s %s: got %v, want %v", test.name, test.args, got, test.want)
-		}
-	}
-}
-
-func TestOnlyTheTopLevelPromptOffersSubagents(t *testing.T) {
-	for _, codeMode := range []bool{false, true} {
-		top, topSpecs := promptFor(codeMode, true)
-		child, childSpecs := promptFor(codeMode, false)
-		if !strings.Contains(top, "- spawn_agent:") || !strings.Contains(top, "Delegation:") || strings.Contains(top, "You are a goat subagent") {
-			t.Errorf("code mode %v: the top-level prompt should list the subagent tools and delegation", codeMode)
-		}
-		if strings.Contains(child, "spawn_agent") || !strings.Contains(child, "You are a goat subagent") {
-			t.Errorf("code mode %v: the subagent prompt should not offer subagents", codeMode)
-		}
-		if len(topSpecs) != len(childSpecs)+len(tools.AgentSpecs) {
-			t.Errorf("code mode %v: got %d and %d tools", codeMode, len(topSpecs), len(childSpecs))
-		}
-		for _, spec := range childSpecs {
-			if tools.PlanModePolicyFor(spec.Name) == tools.PlanModeDelegated {
-				t.Errorf("a subagent is offered %s", spec.Name)
-			}
-		}
 	}
 }
 

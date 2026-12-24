@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -211,49 +210,6 @@ func TestSendToAnEarlierConversationsAgentDeliversItsReport(t *testing.T) {
 	h.leaveLineage()
 	if h.isAdopted("a1") {
 		t.Fatal("a conversation switch should end the adoption")
-	}
-}
-
-// A run_code script in a general subagent stops writing once the user turns plan mode
-// on: each of its calls asks whether plan mode is on now.
-func TestRunCodeCallsFollowPlanModeTurnedOnMidScript(t *testing.T) {
-	chdirForTest(t, t.TempDir())
-	testutil.WithColor(t, false)
-	code := `async () => {
-		await goat.write_file({ path: "first.txt", content: "1" });
-		try { await goat.write_file({ path: "second.txt", content: "2" }); } catch (e) { return e.message; }
-		return "wrote both";
-	}`
-	args, _ := json.Marshal(map[string]string{"code": code})
-	resp := &provider.Response{ID: "r1", ToolCalls: []provider.ToolCall{{ID: "c1", Name: tools.RunCode, Arguments: string(args)}}}
-	// The user turns plan mode on as soon as the first file is written.
-	planMode := func() bool { _, err := os.Stat("first.txt"); return err == nil }
-	opts := turnOptions{codeMode: true, livePlanMode: planMode, sink: &recordingSink{}, subagent: true}
-	results := runToolCalls(context.Background(), provider.Anthropic, opts, resp)
-	if len(results) != 1 || !strings.Contains(results[0].Output, tools.ErrPlanMode.Error()) {
-		t.Fatalf("the second write should be refused: %+v", results)
-	}
-	if _, err := os.Stat("second.txt"); err == nil {
-		t.Fatal("the script wrote after plan mode was turned on")
-	}
-}
-
-// A subagent of a conversation with no ID, as a continued older OpenAI one may be, is
-// still told apart from main.
-func TestResumeFromHistorySkipsSubagentsOfAnUnnamedConversation(t *testing.T) {
-	chdirForTest(t, t.TempDir())
-	child := turnOptions{subagent: true}
-	for _, e := range []history.Entry{
-		{Type: "user", Content: "hi", Provider: provider.OpenAI},
-		{Type: "assistant", Content: "hello", ResponseID: "resp_main", Provider: provider.OpenAI},
-		child.stamp(history.Entry{Type: "user", Content: "task", Provider: provider.OpenAI}),
-		child.stamp(history.Entry{Type: "assistant", Content: "done", ResponseID: "resp_sub", Provider: provider.OpenAI}),
-	} {
-		history.Record(e)
-	}
-	response, _, err := history.LatestResumable()
-	if err != nil || response != "resp_main" {
-		t.Fatalf("got %q %v, want main's response", response, err)
 	}
 }
 

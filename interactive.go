@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/gitinfo"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/style"
@@ -240,12 +241,12 @@ func printModelLine(cfg *config) {
 func printWelcome(cfg *config) {
 	printBanner(cfg)
 	switch {
-	case !cfg.conversation.conversation.IsEmpty():
+	case !cfg.conversation.Conversation.IsEmpty():
 		fmt.Println(ui.FormatNotice("Continuing the saved conversation."))
 	case cfg.keptPrevious:
 		fmt.Println(ui.FormatNotice("New conversation; /resume brings back the previous one."))
 	}
-	if sources := projectInstructionSources(); len(sources) > 0 {
+	if sources := agent.InstructionSources(); len(sources) > 0 {
 		fmt.Println(ui.FormatNotice("Project instructions: " + strings.Join(sources, ", ") + " (sent with each new conversation)."))
 	}
 	if cfg.approver.AutoApprove.Load() {
@@ -276,9 +277,9 @@ func footerParts(cfg *config) []string {
 		parts = append(parts, state.FooterText())
 	}
 	var cache string
-	if !cfg.conversation.conversation.IsEmpty() {
+	if !cfg.conversation.Conversation.IsEmpty() {
 		if entries, err := history.Load(); err == nil {
-			parts = append(parts, "~"+textfmt.TokenCount(estimateConversationTokens(entries))+" ctx")
+			parts = append(parts, "~"+textfmt.TokenCount(agent.EstimateConversationTokens(entries))+" ctx")
 			cache = history.ConversationCacheUsage(entries).HitText()
 		}
 	}

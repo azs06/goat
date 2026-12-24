@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
@@ -64,7 +65,7 @@ func TestOneShotLeavesTheSavedSessionAlone(t *testing.T) {
 	cfg := &config{
 		model:           provider.Model{Provider: provider.Anthropic, ID: "claude-opus-5-5"},
 		reasoningEffort: provider.EffortLow,
-		conversation:    conversationState{conversation: existing},
+		conversation:    agent.State{Conversation: existing},
 		providers:       map[string]provider.Provider{provider.Anthropic: fake.Provider(true)},
 		approver:        &ui.Approver{},
 	}

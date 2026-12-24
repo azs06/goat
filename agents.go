@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
@@ -22,7 +23,7 @@ import (
 )
 
 // This file joins internal/subagent to the turn loop. A subagent's turn is an ordinary
-// sendPromptStream on its own goroutine, with options that keep it off the terminal:
+// agent.RunTurn on its own goroutine, with options that keep it off the terminal:
 // its work goes to the agent's event ring through ringSink, its run_bash approvals go
 // to the broker for main to ask about, and it never reads stdin. Only main, on its own
 // goroutine, prints what agents do and asks the user about their commands.
@@ -39,7 +40,7 @@ type childSettings struct {
 // save stores a new box, so a reader never sees one half written.
 type childBox struct {
 	settings childSettings
-	conv     conversationState
+	conv     agent.State
 }
 
 // agentHost runs the subagent tools for the main agent on top of a subagent.Manager.
@@ -169,7 +170,7 @@ func hideEndpointPathsInError(err error) error {
 // runChild is the subagent.Runner: one turn of a's conversation.
 func (h *agentHost) runChild(ctx context.Context, a *subagent.Agent, prompt string) (string, error) {
 	var settings childSettings
-	var conv conversationState
+	var conv agent.State
 	box, ok := a.Conv().(*childBox)
 	if ok && box != nil {
 		settings, conv = box.settings, box.conv
@@ -196,27 +197,27 @@ func (h *agentHost) runChild(ctx context.Context, a *subagent.Agent, prompt stri
 	sink := &ringSink{a: a}
 	explore := a.Mode != tools.AgentModeGeneral
 	planMode := func() bool { return explore || h.mainPlanMode.Load() }
-	opts := turnOptions{
-		model:          settings.model.ID,
-		effort:         settings.effort,
-		codeMode:       settings.codeMode,
-		vision:         settings.vision,
-		planMode:       planMode(),
-		livePlanMode:   planMode,
-		conversationID: a.ConvID,
-		parentID:       a.ParentConv,
-		sink:           sink,
-		inputWait:      &a.InputWait,
-		subagent:       true,
-		approveBash:    h.childApprover(a),
-		takeSteering: func() string {
+	opts := agent.Options{
+		Model:          settings.model.ID,
+		Effort:         settings.effort,
+		CodeMode:       settings.codeMode,
+		Vision:         settings.vision,
+		PlanMode:       planMode(),
+		LivePlanMode:   planMode,
+		ConversationID: a.ConvID,
+		ParentID:       a.ParentConv,
+		Sink:           sink,
+		InputWait:      &a.InputWait,
+		Subagent:       true,
+		ApproveBash:    h.childApprover(a),
+		TakeSteering: func() string {
 			return strings.Join(a.TakeInbox(), "\n\n")
 		},
-		checkpoint: func(state conversationState) {
+		Checkpoint: func(state agent.State) {
 			a.SetConv(&childBox{settings: settings, conv: state})
 		},
 	}
-	next, err := sendPromptStream(ctx, p, prompt, conv, opts)
+	next, err := agent.RunTurn(ctx, p, prompt, conv, opts)
 	a.SetConv(&childBox{settings: settings, conv: next})
 	return sink.report(), err
 }
@@ -488,7 +489,7 @@ func renderAgentEvent(e subagent.Event) string {
 // renderAgentEventAs is renderAgentEvent with every line labeled with id, for agents
 // that run side by side under one response's tool calls; "" labels nothing.
 func renderAgentEventAs(e subagent.Event, id string) string {
-	indent := nestedIndent
+	indent := ui.NestedIndent
 	if id != "" {
 		indent += id + " "
 	}
@@ -702,7 +703,7 @@ func (h *agentHost) Stop(id string) (string, error) {
 	return fmt.Sprintf("Stopped %s (%s); it is %s.", id, a.Label, a.State()), nil
 }
 
-// agentMode is the mode of a live agent, for turnOptions.agentMode.
+// agentMode is the mode of a live agent, for agent.Options.AgentMode.
 func (h *agentHost) agentMode(id string) (string, bool) {
 	a, err := h.m.Get(id)
 	if err != nil {

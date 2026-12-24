@@ -102,7 +102,7 @@ func TestFooterParts(t *testing.T) {
 	if strings.Contains(parts, "cached") {
 		t.Fatalf("expected no cache hit rate before a conversation, got %q", parts)
 	}
-	cfg.conversation.conversation.Messages = []json.RawMessage{json.RawMessage(`{}`)}
+	cfg.conversation.Conversation.Messages = []json.RawMessage{json.RawMessage(`{}`)}
 	history.Record(history.Entry{Type: "assistant", ResponseID: "r1", PromptTokens: 200, CacheReadTokens: 150})
 	if parts := strings.Join(footerParts(cfg), " | "); !strings.HasSuffix(parts, "auto-approve on | 75% cached | ? for shortcuts") {
 		t.Fatalf("expected the cache hit rate after auto-approve, got %q", parts)

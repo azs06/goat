@@ -5,8 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/azs06/goat/internal/tools"
 )
 
 func TestLookupCommandOnlyMatchesWholeLineOrSlashPrefix(t *testing.T) {
@@ -67,13 +65,5 @@ func TestLookupCommandOnlyMatchesWholeLineOrSlashPrefix(t *testing.T) {
 func TestCommandExitReturnsExitRequest(t *testing.T) {
 	if err := commandExit(context.Background(), &config{}, nil); !errors.Is(err, errExitRequested) {
 		t.Fatalf("expected errExitRequested, got %v", err)
-	}
-}
-
-func TestSystemPromptListsEveryTool(t *testing.T) {
-	for _, name := range tools.Names() {
-		if !strings.Contains(systemPrompt, "- "+name+":") {
-			t.Errorf("system prompt does not list %s", name)
-		}
 	}
 }

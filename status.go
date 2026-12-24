@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/azs06/goat/internal/agent"
 	"github.com/azs06/goat/internal/gitinfo"
 	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
@@ -62,20 +63,20 @@ func commandStatus(ctx context.Context, c *config, args []string) error {
 	}
 
 	conversation := "empty"
-	if conv := c.conversation.conversation; !conv.IsEmpty() {
+	if conv := c.conversation.Conversation; !conv.IsEmpty() {
 		if len(conv.Messages) > 0 {
 			conversation = fmt.Sprintf("%d messages", len(conv.Messages))
 		} else {
 			conversation = "continuing from " + conv.ResponseID
 		}
 	}
-	if pending := len(c.conversation.pendingToolResults); pending > 0 {
+	if pending := len(c.conversation.PendingToolResults); pending > 0 {
 		conversation += fmt.Sprintf(", %d tool result(s) waiting to be sent", pending)
 	}
 	rows = append(rows, [2]string{"Session:", conversation})
 	if entries, err := history.Load(); err == nil {
 		threshold, why := autoCompactThreshold(c)
-		rows = append(rows, [2]string{"Context:", fmt.Sprintf("about %d tokens; auto-compacts at %d (%s)", estimateConversationTokens(entries), threshold, why)})
+		rows = append(rows, [2]string{"Context:", fmt.Sprintf("about %d tokens; auto-compacts at %d (%s)", agent.EstimateConversationTokens(entries), threshold, why)})
 		if cost, responses, known := history.UsageCost(history.ActiveEntries(entries)); responses > 0 {
 			text := history.FormatCost(cost) + " for this conversation"
 			if !known {
@@ -94,7 +95,7 @@ func commandStatus(ctx context.Context, c *config, args []string) error {
 	if found, _ := skills.Discover(skills.Roots()); len(found) > 0 {
 		rows = append(rows, [2]string{"Skills:", fmt.Sprintf("%d (/skills lists them)", len(found))})
 	}
-	if sources := projectInstructionSources(); len(sources) > 0 {
+	if sources := agent.InstructionSources(); len(sources) > 0 {
 		rows = append(rows, [2]string{"Instructions:", strings.Join(sources, ", ")})
 	}
 	if c.planMode {

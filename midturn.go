@@ -136,7 +136,7 @@ func (h *agentHost) catchUp(id string, ring *subagent.EventRing, cursor *uint64,
 		return
 	}
 	*cursor = events[len(events)-1].Seq
-	indent := nestedIndent
+	indent := ui.NestedIndent
 	if labeled {
 		indent += id + " "
 	}
