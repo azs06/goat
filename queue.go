@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
 )
 
 // While a turn runs on an interactive color terminal, keys go to a line under the
@@ -398,7 +399,7 @@ func queuedInputLines(width int) (lines []string, cursor int) {
 		start = editor.pos - room
 	}
 	end := min(len(editor.buf), start+room)
-	lines = append(lines, prefix+escapeControlChars(flattenBreaks(string(editor.buf[start:end]))))
+	lines = append(lines, prefix+textfmt.EscapeControls(flattenBreaks(string(editor.buf[start:end]))))
 	return lines, prefixWidth + editor.pos - start + 1
 }
 

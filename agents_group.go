@@ -11,6 +11,7 @@ import (
 
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
 )
 
@@ -380,7 +381,7 @@ func (h *agentHost) showGroup(g *spawnGroup) {
 // each running one does, and how many wait for a slot.
 func groupSpinnerLabel(members int, activities []string, queued int) string {
 	dot := " " + style.Glyphs().Dot + " "
-	label := plural(members, "agent")
+	label := textfmt.Plural(members, "agent")
 	if len(activities) > 0 {
 		label += dot + strings.Join(activities, dot)
 	}

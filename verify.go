@@ -18,6 +18,7 @@ import (
 	"github.com/azs06/goat/internal/jsonfile"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
 	"github.com/azs06/goat/internal/workspace"
 )
@@ -255,7 +256,7 @@ func commandVerify(ctx context.Context, c *config, args []string) error {
 			fmt.Println("No verify command for this workspace. " + style.Muted.Render("/verify <command> sets one, such as /verify go test ./..."))
 			return nil
 		}
-		fmt.Println("Verify command: " + escapeControlChars(command) + style.Muted.Render(" ("+source+")"))
+		fmt.Println("Verify command: " + textfmt.EscapeControls(command) + style.Muted.Render(" ("+source+")"))
 		fmt.Println(style.Muted.Render(fmt.Sprintf("goat runs it when a turn that changed something ends, for up to %s, and sends a failure back to the model (at most %d runs a turn). While a general subagent is still running it waits, and runs when the next turn ends. /verify run runs it now; /verify off removes it.", verifyTimeout(), maxVerifyRuns)))
 		return nil
 	}
@@ -317,7 +318,7 @@ func saveVerifyCommand(command string) error {
 
 	message := "Removed this workspace's verify command."
 	if command != "" {
-		message = "Verify command set: " + escapeControlChars(command)
+		message = "Verify command set: " + textfmt.EscapeControls(command)
 	}
 	if strings.TrimSpace(os.Getenv("GOAT_VERIFY")) != "" {
 		message += style.Muted.Render(" GOAT_VERIFY is set, and wins over it.")

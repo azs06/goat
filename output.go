@@ -15,6 +15,7 @@ import (
 
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/terminal"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -110,7 +111,7 @@ func commandOutput(ctx context.Context, c *config, args []string) error {
 	} else if len(runs) > 1 {
 		options := make([]selectOption, 0, min(len(runs), 50))
 		for i, run := range runs[:min(len(runs), 50)] {
-			options = append(options, selectOption{label: fmt.Sprintf("%d. %s", i+1, escapeControlChars(toolTitle(run.call.ToolName, run.call.Arguments))), hint: run.output.Status})
+			options = append(options, selectOption{label: fmt.Sprintf("%d. %s", i+1, textfmt.EscapeControls(toolTitle(run.call.ToolName, run.call.Arguments))), hint: run.output.Status})
 		}
 		chosen, err := selectOptionInteractive(ctx, c.keys(), "Show the output of", options)
 		switch {
@@ -125,7 +126,7 @@ func commandOutput(ctx context.Context, c *config, args []string) error {
 	}
 
 	run := runs[index]
-	text := style.Strong.Render(escapeControlChars(toolTitle(run.call.ToolName, run.call.Arguments))) + "\n" + escapeControlChars(run.output.Content)
+	text := style.Strong.Render(textfmt.EscapeControls(toolTitle(run.call.ToolName, run.call.Arguments))) + "\n" + textfmt.EscapeControls(run.output.Content)
 	if len(run.output.Content) >= maxHistoryFieldChars {
 		text += "\n" + style.Muted.Render(fmt.Sprintf("(the history keeps the first %d characters)", maxHistoryFieldChars))
 	}
@@ -171,7 +172,7 @@ func showLong(ctx context.Context, keys *lineReader, text string) error {
 		fmt.Print("\r\x1b[2K")
 		switch {
 		case err != nil, key == "q", key == "Q", key == "\x1b", key == "\x03":
-			fmt.Println(style.Muted.Render(fmt.Sprintf("%s %s not shown", style.Glyphs().Ellipsis, plural(len(lines)-shown, "line"))))
+			fmt.Println(style.Muted.Render(fmt.Sprintf("%s %s not shown", style.Glyphs().Ellipsis, textfmt.Plural(len(lines)-shown, "line"))))
 			return nil
 		case key == "\r", key == "\n", key == "j", key == "\x1b[B", key == "\x1bOB":
 			budget = 1
@@ -232,7 +233,7 @@ func commandCopy(ctx context.Context, c *config, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(formatSuccess(fmt.Sprintf("Copied the last reply (%s) using %s.", plural(countLines(reply), "line"), via)))
+	fmt.Println(formatSuccess(fmt.Sprintf("Copied the last reply (%s) using %s.", textfmt.Plural(textfmt.CountLines(reply), "line"), via)))
 	return nil
 }
 

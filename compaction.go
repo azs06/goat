@@ -8,6 +8,7 @@ import (
 
 	"github.com/azs06/goat/internal/images"
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/textfmt"
 )
 
 const (
@@ -117,11 +118,11 @@ func buildCompactionSource(entries []historyEntry) string {
 		if strings.TrimSpace(block) == "" {
 			continue
 		}
-		block = truncateToolOutputCharsForModel(block, maxCompactionEntryChars)
+		block = textfmt.OmitMiddle(block, maxCompactionEntryChars)
 		blocks = append(blocks, block)
 	}
 
-	return truncateToolOutputCharsForModel(strings.Join(blocks, "\n\n"), maxCompactionSourceChars)
+	return textfmt.OmitMiddle(strings.Join(blocks, "\n\n"), maxCompactionSourceChars)
 }
 
 // applyCompactedConversation switches to the conversation seeded from summary. Only a
@@ -366,7 +367,7 @@ func completeWithRetry(ctx context.Context, p provider.Provider, model, system, 
 			return "", err
 		}
 		stopSpinner()
-		warnf("%v; retrying in %s (%d/%d)", shortError(err), delay.Round(time.Millisecond), attempt+1, maxStreamRateLimitRetries)
+		warnf("%v; retrying in %s (%d/%d)", textfmt.ShortError(err), delay.Round(time.Millisecond), attempt+1, maxStreamRateLimitRetries)
 		if err := streamRetrySleeper(ctx, delay); err != nil {
 			return "", err
 		}

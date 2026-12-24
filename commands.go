@@ -12,10 +12,10 @@ import (
 
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/skills"
+	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
 	"github.com/azs06/goat/internal/workspace"
-
-	"github.com/azs06/goat/internal/style"
 )
 
 var errExitRequested = errors.New("exit requested")
@@ -281,7 +281,7 @@ func commandRetry(ctx context.Context, c *config, args []string) error {
 	if strings.TrimSpace(c.lastPrompt) == "" {
 		return fmt.Errorf("there is no earlier prompt to retry")
 	}
-	fmt.Println(formatNotice("Retrying: " + truncateForLog(c.lastPrompt, 120)))
+	fmt.Println(formatNotice("Retrying: " + textfmt.Truncate(c.lastPrompt, 120)))
 	// The images that went with it go again.
 	return runPromptWithImages(ctx, c, c.lastPrompt, c.lastImages)
 }
@@ -479,11 +479,11 @@ func commandStatus(ctx context.Context, c *config, args []string) error {
 		rows = append(rows, [2]string{"run_bash:", map[bool]string{true: style.Warning.Render("runs without asking"), false: "asks before each command"}[c.approver.autoApprove.Load()]})
 	}
 	if command, source := verifyCommand(); command != "" {
-		rows = append(rows, [2]string{"Verify:", escapeControlChars(command) + style.Muted.Render(" ("+source+")")})
+		rows = append(rows, [2]string{"Verify:", textfmt.EscapeControls(command) + style.Muted.Render(" ("+source+")")})
 	}
 	if wd, err := os.Getwd(); err == nil {
 		home, _ := os.UserHomeDir()
-		rows = append(rows, [2]string{"Workspace:", shortenHome(wd, home)})
+		rows = append(rows, [2]string{"Workspace:", textfmt.ShortenHome(wd, home)})
 	}
 	if state, ok := readGitState(); ok {
 		rows = append(rows, [2]string{"Git:", state.footerText()})
@@ -765,7 +765,7 @@ func liveModels(ctx context.Context, c *config) map[string][]string {
 		models, err := provider.ListModels(listCtx)
 		cancel()
 		if err != nil {
-			warnf("could not list %s models: %v", name, shortError(err))
+			warnf("could not list %s models: %v", name, textfmt.ShortError(err))
 		}
 		live[name] = models
 	}

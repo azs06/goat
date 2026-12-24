@@ -12,10 +12,10 @@ import (
 
 	"github.com/azs06/goat/internal/codemode"
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
 	"github.com/azs06/goat/internal/workspace"
-
-	"github.com/azs06/goat/internal/style"
 )
 
 // Tool calls render as Claude Code style blocks: a bulleted header naming the tool and
@@ -85,7 +85,7 @@ func toolTitle(name, rawArgs string) string {
 func toolArgSummary(name, rawArgs string) (string, []string) {
 	var args map[string]any
 	if err := json.Unmarshal([]byte(rawArgs), &args); err != nil || args == nil {
-		return oneLine(rawArgs), nil
+		return textfmt.OneLine(rawArgs), nil
 	}
 	str := func(key string) string {
 		value, _ := args[key].(string)
@@ -146,7 +146,7 @@ func toolArgSummary(name, rawArgs string) (string, []string) {
 		var lines int
 		summary, lines = codemode.Summary(str("code"))
 		if lines > 1 {
-			flags = append(flags, plural(lines, "line"))
+			flags = append(flags, textfmt.Plural(lines, "line"))
 		}
 	case verifyToolName:
 		summary = str("command")
@@ -164,7 +164,7 @@ func toolArgSummary(name, rawArgs string) (string, []string) {
 			flags = append(flags, "in "+workdir)
 		}
 		if steps, _ := args["steps"].([]any); len(steps) > 0 {
-			flags = append(flags, plural(len(steps), "step"))
+			flags = append(flags, textfmt.Plural(len(steps), "step"))
 		}
 		cols, _ := args["cols"].(float64)
 		rows, _ := args["rows"].(float64)
@@ -193,27 +193,22 @@ func toolArgSummary(name, rawArgs string) (string, []string) {
 		flag("include_ignored")
 		limit()
 	default:
-		return oneLine(rawArgs), nil
+		return textfmt.OneLine(rawArgs), nil
 	}
 	flag("preview")
-	return oneLine(summary), flags
-}
-
-// oneLine collapses whitespace runs, including newlines, to single spaces.
-func oneLine(text string) string {
-	return strings.Join(strings.Fields(text), " ")
+	return textfmt.OneLine(summary), flags
 }
 
 // renderToolHeader is the "● Name(summary)" line for a tool call, fitted to width.
 func renderToolHeader(call provider.ToolCall, width int) string {
 	g := style.Glyphs()
-	name := escapeControlChars(toolDisplayName(call.Name))
+	name := textfmt.EscapeControls(toolDisplayName(call.Name))
 	summary, flags := toolArgSummary(call.Name, call.Arguments)
-	summary = escapeControlChars(summary)
+	summary = textfmt.EscapeControls(summary)
 	flagText := ""
 	if len(flags) > 0 {
 		// Flags get at most half the width, so the main argument always has room.
-		flagText = style.TruncateToWidth(escapeControlChars(strings.Join(flags, ", ")), width/2)
+		flagText = style.TruncateToWidth(textfmt.EscapeControls(strings.Join(flags, ", ")), width/2)
 		if style.Enabled() {
 			flagText = " " + g.Dot + " " + flagText
 		} else {
@@ -249,7 +244,7 @@ func renderToolResultLimit(call provider.ToolCall, output string, err error, ela
 	if interrupted {
 		first = "Interrupted"
 	} else if err != nil {
-		message, rest, _ := strings.Cut(escapeControlChars(err.Error()), "\n")
+		message, rest, _ := strings.Cut(textfmt.EscapeControls(err.Error()), "\n")
 		first = "Error: " + message
 		if rest != "" {
 			if _, bashBody, isBash := cutToolOutputHeader(rest, "Bash output for "); isBash {
@@ -258,7 +253,7 @@ func renderToolResultLimit(call provider.ToolCall, output string, err error, ela
 			body = strings.Split(rest, "\n")
 		}
 	} else {
-		first, body, diff = summarizeToolOutput(call, escapeControlChars(output))
+		first, body, diff = summarizeToolOutput(call, textfmt.EscapeControls(output))
 	}
 
 	suffix := ""
@@ -322,14 +317,14 @@ func summarizeToolOutput(call provider.ToolCall, output string) (string, []strin
 		// "Skill <name>, from <source>. ..." then the instructions, or "File <file> of
 		// skill <name>:" then the file. Like read_file, only the size is shown.
 		if strings.HasPrefix(header, "Skill ") {
-			return "Loaded " + plural(countLines(strings.TrimPrefix(rest, "\n")), "line"), nil, false
+			return "Loaded " + textfmt.Plural(textfmt.CountLines(strings.TrimPrefix(rest, "\n")), "line"), nil, false
 		}
 		if strings.HasPrefix(header, "File ") {
-			return "Read " + plural(countLines(rest), "line"), nil, false
+			return "Read " + textfmt.Plural(textfmt.CountLines(rest), "line"), nil, false
 		}
 	case "read_file":
 		if strings.HasPrefix(header, "File contents for ") {
-			return "Read " + plural(countLines(rest), "line"), nil, false
+			return "Read " + textfmt.Plural(textfmt.CountLines(rest), "line"), nil, false
 		}
 	case "read_dir", "tree_dir":
 		if strings.HasPrefix(header, "Directory listing for ") || strings.HasPrefix(header, "Directory tree for ") {
@@ -347,7 +342,7 @@ func summarizeToolOutput(call provider.ToolCall, output string) (string, []strin
 			if strings.HasPrefix(lines[count-1], "(truncated after ") {
 				count--
 			}
-			return "Listed " + plural(count, noun), lines, false
+			return "Listed " + textfmt.Plural(count, noun), lines, false
 		}
 	case "run_bash":
 		if strings.HasPrefix(header, "Bash output for ") {
@@ -386,7 +381,7 @@ func summarizeToolOutput(call provider.ToolCall, output string) (string, []strin
 			Content string `json:"content"`
 		}
 		if json.Unmarshal([]byte(call.Arguments), &args) == nil && strings.HasPrefix(header, "File ") {
-			return fmt.Sprintf("Wrote %s to %s", plural(countLines(args.Content), "line"), escapeControlChars(args.Path)), nil, false
+			return fmt.Sprintf("Wrote %s to %s", textfmt.Plural(textfmt.CountLines(args.Content), "line"), textfmt.EscapeControls(args.Path)), nil, false
 		}
 	}
 
@@ -416,7 +411,7 @@ func editDiffLines(rawArgs string) []string {
 	}
 	lines := workspace.DiffLines(args.OldText, args.NewText)
 	for i, line := range lines {
-		lines[i] = escapeControlChars(line)
+		lines[i] = textfmt.EscapeControls(line)
 	}
 	return lines
 }
@@ -432,7 +427,7 @@ func editSummary(header string, lines []string) string {
 			removed++
 		}
 	}
-	summary := "Added " + plural(added, "line") + ", removed " + plural(removed, "line")
+	summary := "Added " + textfmt.Plural(added, "line") + ", removed " + textfmt.Plural(removed, "line")
 	var replaced int
 	if i := strings.Index(header, "Replaced "); i >= 0 {
 		if _, err := fmt.Sscanf(header[i:], "Replaced %d", &replaced); err == nil && replaced > 1 {
@@ -440,23 +435,6 @@ func editSummary(header string, lines []string) string {
 		}
 	}
 	return summary
-}
-
-func countLines(text string) int {
-	if text == "" {
-		return 0
-	}
-	return strings.Count(strings.TrimSuffix(text, "\n"), "\n") + 1
-}
-
-func plural(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	if strings.HasSuffix(noun, "y") {
-		return fmt.Sprintf("%d %sies", n, strings.TrimSuffix(noun, "y"))
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // layoutToolResult hangs first and up to limit body lines under the result connector,
@@ -487,7 +465,7 @@ func layoutToolResult(first string, body []string, limit int, diff bool, width i
 		b.WriteString("\n" + style.Subtle.Render(indent) + line)
 	}
 	if hidden > 0 {
-		b.WriteString("\n" + style.Subtle.Render(indent) + style.Subtle.Render(fmt.Sprintf("%s +%s %s /output shows all", g.Ellipsis, plural(hidden, "line"), g.Dot)))
+		b.WriteString("\n" + style.Subtle.Render(indent) + style.Subtle.Render(fmt.Sprintf("%s +%s %s /output shows all", g.Ellipsis, textfmt.Plural(hidden, "line"), g.Dot)))
 	}
 	return b.String()
 }

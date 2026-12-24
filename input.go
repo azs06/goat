@@ -8,9 +8,9 @@ import (
 	"io"
 	"strings"
 	"sync/atomic"
-	"unicode"
 
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -205,7 +205,7 @@ func (a *bashApprover) approve(ctx context.Context, command, workdir string) err
 	if style.Enabled() {
 		fmt.Print(renderApprovalCard(command, workdir, terminalWidth()))
 	} else {
-		fmt.Printf("\nAllow run_bash in %s?\n%s\n[y]es / [n]o / [a]lways this session (or type feedback to decline): ", escapeControlChars(workdir), indentBlock(escapeControlChars(command), "    "))
+		fmt.Printf("\nAllow run_bash in %s?\n%s\n[y]es / [n]o / [a]lways this session (or type feedback to decline): ", textfmt.EscapeControls(workdir), textfmt.Indent(textfmt.EscapeControls(command), "    "))
 	}
 	answer, err := a.input.ReadLine(ctx)
 	if err != nil {
@@ -231,18 +231,4 @@ func (a *bashApprover) approve(ctx context.Context, command, workdir string) err
 	default:
 		return fmt.Errorf("%w; their feedback: %s", errBashCommandDeclined, strings.TrimSpace(answer))
 	}
-}
-
-// escapeControlChars makes terminal control characters visible, so a command cannot use
-// escape sequences or carriage returns to disguise itself in the approval prompt.
-func escapeControlChars(text string) string {
-	var builder strings.Builder
-	for _, r := range text {
-		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
-			builder.WriteRune(r)
-			continue
-		}
-		fmt.Fprintf(&builder, "\\x%02x", r)
-	}
-	return builder.String()
 }

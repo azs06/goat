@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
 )
 
 // spinner shows an animated status line ("✻ Thinking… 4s · ctrl-c to interrupt") while
@@ -218,7 +219,7 @@ func (s *spinner) render() string {
 	if hint == "" {
 		hint = "ctrl-c to interrupt"
 	}
-	line := style.Accent.Render(glyph+" "+s.label+style.Glyphs().Ellipsis) + " " + style.Subtle.Render(fmt.Sprintf("(%s · %s)", formatElapsed(elapsed), hint))
+	line := style.Accent.Render(glyph+" "+s.label+style.Glyphs().Ellipsis) + " " + style.Subtle.Render(fmt.Sprintf("(%s · %s)", textfmt.Elapsed(elapsed), hint))
 	// \r and erase-line redraw in place; the line is cut to the terminal width so it
 	// never wraps, which would leave stale copies behind.
 	width := terminalWidth()
@@ -269,17 +270,5 @@ func (s *spinner) clear() {
 	if s.rows > 0 {
 		fmt.Fprint(os.Stdout, s.eraseBlock())
 		s.rows, s.cursorRow = 0, 0
-	}
-}
-
-// formatElapsed renders a duration as "4s", "1m 12s" or "1h 3m".
-func formatElapsed(d time.Duration) string {
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%ds", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm %ds", int(d.Minutes()), int(d.Seconds())%60)
-	default:
-		return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
 	}
 }

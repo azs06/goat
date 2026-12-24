@@ -18,6 +18,7 @@ import (
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/terminal"
+	"github.com/azs06/goat/internal/textfmt"
 )
 
 // /login saves a provider's API key to auth.json and starts using it at once. For the
@@ -547,7 +548,7 @@ func checkLogin(ctx context.Context, c *config, name, key string) error {
 	if err != nil {
 		// Some errors repeat the key; it is cut out before the message is shortened, which
 		// could leave a piece of it.
-		message := shortError(errors.New(strings.ReplaceAll(err.Error(), key, "[key]")))
+		message := textfmt.ShortError(errors.New(strings.ReplaceAll(err.Error(), key, "[key]")))
 		fmt.Println(formatWarning(fmt.Sprintf("%s did not accept the key when goat listed its models: %s. Run /login again to replace it.", provider.Label(name), message)))
 	} else {
 		fmt.Println(formatNotice(fmt.Sprintf("The key works: %s lists %d models.", provider.Label(name), len(models))))

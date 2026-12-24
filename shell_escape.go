@@ -10,6 +10,7 @@ import (
 
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -64,7 +65,7 @@ func runShellEscape(ctx context.Context, cfg *config, command string) error {
 	recordHistory(historyEntry{Type: "tool_call", ToolName: call.Name, Arguments: call.Arguments, Status: "user", Provider: cfg.model.Provider})
 
 	started := time.Now()
-	startSpinner("Running " + truncateForLog(strings.Join(strings.Fields(command), " "), 40))
+	startSpinner("Running " + textfmt.Truncate(strings.Join(strings.Fields(command), " "), 40))
 	output, err := workspace.RunBashFor(ctx, command, ".", 0)
 	stopSpinner()
 	interrupted := err != nil && ctx.Err() != nil
@@ -112,7 +113,7 @@ func shellContextNote(runs []string) string {
 // pendingShellFooterPart says how many ! runs go with the next message, for the footer.
 func pendingShellFooterPart(cfg *config) string {
 	if n := len(cfg.pendingShell); n > 0 {
-		return plural(n, "shell result") + " for the next message"
+		return textfmt.Plural(n, "shell result") + " for the next message"
 	}
 	return ""
 }

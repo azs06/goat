@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -139,14 +140,14 @@ func commandDiff(ctx context.Context, c *config, args []string) error {
 	}
 
 	var b strings.Builder
-	b.WriteString(style.Strong.Render(fmt.Sprintf("%s · %s", state.branch, plural(len(state.changed), "changed file"))) + "\n")
+	b.WriteString(style.Strong.Render(fmt.Sprintf("%s · %s", state.branch, textfmt.Plural(len(state.changed), "changed file"))) + "\n")
 	for _, line := range state.changed {
-		b.WriteString("  " + style.Muted.Render(escapeControlChars(line)) + "\n")
+		b.WriteString("  " + style.Muted.Render(textfmt.EscapeControls(line)) + "\n")
 	}
 	if strings.TrimSpace(diff) != "" {
 		b.WriteString("\n")
 		for _, line := range strings.Split(strings.TrimRight(diff, "\n"), "\n") {
-			b.WriteString(renderGitDiffLine(escapeControlChars(line)) + "\n")
+			b.WriteString(renderGitDiffLine(textfmt.EscapeControls(line)) + "\n")
 		}
 	}
 	return showLong(ctx, c.keys(), strings.TrimRight(b.String(), "\n"))

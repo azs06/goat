@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-	"math"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -11,9 +9,9 @@ import (
 	"unicode"
 
 	"github.com/azs06/goat/internal/provider"
-	"github.com/azs06/goat/internal/tools"
-
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/tools"
 )
 
 // The application chrome: the welcome banner, the prompt frame and footer, the
@@ -22,21 +20,6 @@ import (
 // plain text with no escapes.
 
 const maxBannerWidth = 70
-
-// shortenHome replaces the home directory prefix of path with "~".
-func shortenHome(path, home string) string {
-	if home == "" || home == "/" {
-		return path
-	}
-	home = strings.TrimSuffix(home, string(filepath.Separator))
-	if path == home {
-		return "~"
-	}
-	if strings.HasPrefix(path, home+string(filepath.Separator)) {
-		return "~" + path[len(home):]
-	}
-	return path
-}
 
 // renderRule is a dim horizontal line width cells wide.
 func renderRule(width int) string {
@@ -154,14 +137,6 @@ func renderShortcuts(width int) []string {
 	return lines
 }
 
-// formatTokenCount renders a token count as "850" or "12k".
-func formatTokenCount(tokens int64) string {
-	if tokens < 1000 {
-		return fmt.Sprintf("%d", tokens)
-	}
-	return fmt.Sprintf("%dk", int64(math.Round(float64(tokens)/1000)))
-}
-
 // promptPrefix is what the interactive prompt line starts with.
 func promptPrefix() string {
 	return style.Prompt.Render(style.Glyphs().Prompt) + " "
@@ -216,7 +191,7 @@ func renderPromptCleanup(text string, width int) string {
 // characters (an arrow key typed at the prompt sends ESC sequences) are made visible
 // so re-showing the line cannot move the cursor.
 func renderUserMessage(text string, width int) string {
-	text = escapeControlChars(text)
+	text = textfmt.EscapeControls(text)
 	if !style.Enabled() {
 		return style.Glyphs().Prompt + " " + text
 	}
@@ -240,7 +215,7 @@ func renderUserMessage(text string, width int) string {
 // renderWorked is the summary under a finished turn; details, such as its cost, follow
 // the time.
 func renderWorked(elapsed time.Duration, details ...string) string {
-	line := "✻ Worked for " + formatElapsed(elapsed.Truncate(time.Second))
+	line := "✻ Worked for " + textfmt.Elapsed(elapsed.Truncate(time.Second))
 	for _, detail := range details {
 		if detail != "" {
 			line += " " + style.Glyphs().Dot + " " + detail
@@ -262,7 +237,7 @@ func renderApprovalCard(command, workdir string, width int) string {
 	}
 	var b strings.Builder
 	title := style.Warning.Render(g.TopLeft+g.HLine+" ") + style.ApprovalTitle.Render("Run command?")
-	where := "in " + escapeControlChars(workdir)
+	where := "in " + textfmt.EscapeControls(workdir)
 	if style.VisibleWidth(title)+2+style.VisibleWidth(where) <= room+2 {
 		b.WriteString("\n" + title + "  " + style.Muted.Render(where) + "\n")
 	} else {
@@ -271,7 +246,7 @@ func renderApprovalCard(command, workdir string, width int) string {
 			b.WriteString(bar + style.Muted.Render(row) + "\n")
 		}
 	}
-	for _, line := range strings.Split(strings.ReplaceAll(escapeControlChars(command), "\t", "    "), "\n") {
+	for _, line := range strings.Split(strings.ReplaceAll(textfmt.EscapeControls(command), "\t", "    "), "\n") {
 		for _, row := range hardWrap(line, room) {
 			b.WriteString(bar + row + "\n")
 		}
@@ -287,7 +262,7 @@ func renderApprovalLabel(id, label string) string {
 	if !style.Enabled() {
 		mark = "o"
 	}
-	return style.Warning.Render(mark) + " " + style.Strong.Render(id) + " " + style.Glyphs().Dot + " " + escapeControlChars(oneLine(label)) + " wants to run:"
+	return style.Warning.Render(mark) + " " + style.Strong.Render(id) + " " + style.Glyphs().Dot + " " + textfmt.EscapeControls(textfmt.OneLine(label)) + " wants to run:"
 }
 
 // renderApprovalPrompt is the last row of the approval card, where the answer is typed.
@@ -396,7 +371,7 @@ func renderToolList() string {
 		if required := tools.RequiredArguments(spec); len(required) > 0 {
 			label += " " + style.Subtle.Render("("+strings.Join(required, ", ")+")")
 		}
-		summary := firstSentence(spec.Description)
+		summary := textfmt.FirstSentence(spec.Description)
 		if !style.Enabled() {
 			return "  " + label + "\n    " + summary
 		}
@@ -431,14 +406,6 @@ func renderToolList() string {
 		lines = append(lines, rows...)
 	}
 	return strings.Join(lines, "\n")
-}
-
-// firstSentence returns text up to and including its first ". ", or all of it.
-func firstSentence(text string) string {
-	if i := strings.Index(text, ". "); i >= 0 {
-		return text[:i+1]
-	}
-	return text
 }
 
 // renderKeyValues aligns rows of key and value; keys are dim.

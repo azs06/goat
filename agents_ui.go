@@ -13,6 +13,7 @@ import (
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/textfmt"
 )
 
 // This file is the subagents' part of the interface: the footer badge, the /agents
@@ -40,7 +41,7 @@ func (h *agentHost) footerPart() string {
 	if running == 0 {
 		return ""
 	}
-	text := plural(running, "agent") + " running"
+	text := textfmt.Plural(running, "agent") + " running"
 	if waiting > 0 {
 		text += " " + style.Glyphs().Dot + fmt.Sprintf(" %d needs approval", waiting)
 	}
@@ -146,7 +147,7 @@ func agentDetail(info subagent.Info, width int) string {
 	default:
 		detail = info.ReportHead
 	}
-	return truncateForLog(escapeControlChars(oneLine(detail)), width)
+	return textfmt.Truncate(textfmt.EscapeControls(textfmt.OneLine(detail)), width)
 }
 
 // agentStateText names a state for listings.
@@ -184,11 +185,11 @@ func agentPickerOptions(infos []subagent.Info, now time.Time) (options []selectO
 			if agentGroup(info) != group {
 				continue
 			}
-			hint := agentStateGlyph(info.State) + " " + agentStateText(info) + dot + formatElapsed(agentElapsed(info, now))
+			hint := agentStateGlyph(info.State) + " " + agentStateText(info) + dot + textfmt.Elapsed(agentElapsed(info, now))
 			if detail := agentDetail(info, 60); detail != "" {
 				hint += dot + detail
 			}
-			options = append(options, selectOption{label: info.ID + "  " + escapeControlChars(oneLine(info.Label)), hint: hint, group: group})
+			options = append(options, selectOption{label: info.ID + "  " + textfmt.EscapeControls(textfmt.OneLine(info.Label)), hint: hint, group: group})
 			ids = append(ids, info.ID)
 		}
 	}
@@ -203,7 +204,7 @@ func renderAgentsTable(infos []subagent.Info, now time.Time) string {
 	}
 	rows := make([][]string, 0, len(infos))
 	for _, info := range infos {
-		rows = append(rows, []string{info.ID, agentStateGlyph(info.State) + " " + agentStateText(info), formatElapsed(agentElapsed(info, now)), info.Mode, escapeControlChars(oneLine(info.Label)), agentDetail(info, 60)})
+		rows = append(rows, []string{info.ID, agentStateGlyph(info.State) + " " + agentStateText(info), textfmt.Elapsed(agentElapsed(info, now)), info.Mode, textfmt.EscapeControls(textfmt.OneLine(info.Label)), agentDetail(info, 60)})
 	}
 	widths := make([]int, 5)
 	for _, row := range rows {
@@ -385,22 +386,22 @@ func renderAgentLogEntry(entry historyEntry) string {
 	call := provider.ToolCall{Name: entry.ToolName, Arguments: entry.Arguments}
 	switch entry.Type {
 	case "user":
-		return renderAgentEvent(subagent.Event{Kind: subagent.EventUser, Text: escapeControlChars(strings.TrimSpace(entry.Content))})
+		return renderAgentEvent(subagent.Event{Kind: subagent.EventUser, Text: textfmt.EscapeControls(strings.TrimSpace(entry.Content))})
 	case "assistant":
 		if strings.TrimSpace(entry.Content) == "" {
 			return ""
 		}
-		return renderAgentEvent(subagent.Event{Kind: subagent.EventText, Text: escapeControlChars(entry.Content)})
+		return renderAgentEvent(subagent.Event{Kind: subagent.EventText, Text: textfmt.EscapeControls(entry.Content)})
 	case "tool_call":
-		return indentBlock(renderToolHeader(call, toolRenderWidth()-len(nestedIndent)), nestedIndent) + "\n"
+		return textfmt.Indent(renderToolHeader(call, toolRenderWidth()-len(nestedIndent)), nestedIndent) + "\n"
 	case "tool_output":
 		var err error
 		if entry.Status != "" && entry.Status != "ok" {
 			err = errors.New(entry.Status)
 		}
-		return indentBlock(renderToolResult(call, escapeControlChars(entry.Content), err, 0, toolRenderWidth()-len(nestedIndent)), nestedIndent) + "\n"
+		return textfmt.Indent(renderToolResult(call, textfmt.EscapeControls(entry.Content), err, 0, toolRenderWidth()-len(nestedIndent)), nestedIndent) + "\n"
 	case "error":
-		return indentBlock(formatError(escapeControlChars(entry.Content)), nestedIndent) + "\n"
+		return textfmt.Indent(formatError(textfmt.EscapeControls(entry.Content)), nestedIndent) + "\n"
 	}
 	return ""
 }
@@ -410,7 +411,7 @@ func renderAgentLogEntry(entry historyEntry) string {
 func agentDivider(info subagent.Info, what string) string {
 	g := style.Glyphs()
 	rule := g.HLine + g.HLine
-	text := rule + " " + info.ID + " " + g.Dot + " " + escapeControlChars(oneLine(info.Label)) + " " + g.Dot + " " + info.Mode + " " + rule + " " + what
+	text := rule + " " + info.ID + " " + g.Dot + " " + textfmt.EscapeControls(textfmt.OneLine(info.Label)) + " " + g.Dot + " " + info.Mode + " " + rule + " " + what
 	return style.Subtle.Render(style.TruncateToWidth(text, max(terminalWidth()-1, 20)))
 }
 
@@ -433,7 +434,7 @@ func replayAgent(a *subagent.Agent, what string) (string, uint64) {
 		events = events[len(events)-attachReplay:]
 	}
 	if hidden > 0 {
-		b.WriteString(style.Subtle.Render(fmt.Sprintf("%s %s (/agents log %s)", style.Glyphs().Ellipsis, plural(hidden, "earlier event"), a.ID)) + "\n")
+		b.WriteString(style.Subtle.Render(fmt.Sprintf("%s %s (/agents log %s)", style.Glyphs().Ellipsis, textfmt.Plural(hidden, "earlier event"), a.ID)) + "\n")
 	}
 	var cursor uint64
 	for _, e := range events {
@@ -672,7 +673,7 @@ func (h *agentHost) sendFromUser(a *subagent.Agent, text string) (string, error)
 		return a.ID + " answers once it finishes the task main is waiting on.", nil
 	}
 	running, _, _ := h.m.Counts()
-	return fmt.Sprintf("%s running; message kept in %s's inbox until one finishes.", plural(running, "agent"), a.ID), nil
+	return fmt.Sprintf("%s running; message kept in %s's inbox until one finishes.", textfmt.Plural(running, "agent"), a.ID), nil
 }
 
 // attachPlain is the attach view without the live input line: plain output, or no
@@ -738,7 +739,7 @@ func (h *agentHost) followPlain(ctx context.Context, cfg *config, a *subagent.Ag
 func agentCompletions(c *config, add func(value, description string)) {
 	if c.agents != nil {
 		for _, info := range c.agents.m.List() {
-			add(info.ID, agentStateText(info)+" "+style.Glyphs().Dot+" "+escapeControlChars(oneLine(info.Label)))
+			add(info.ID, agentStateText(info)+" "+style.Glyphs().Dot+" "+textfmt.EscapeControls(textfmt.OneLine(info.Label)))
 		}
 	}
 	add("log", "an agent's whole transcript")

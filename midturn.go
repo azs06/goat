@@ -12,6 +12,7 @@ import (
 
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/textfmt"
 )
 
 // This file runs commands typed while main's turn works. Main's turn often waits on
@@ -138,7 +139,7 @@ func (h *agentHost) catchUp(id string, ring *subagent.EventRing, cursor *uint64,
 	if labeled {
 		indent += id + " "
 	}
-	text := fmt.Sprintf("%s %s while you were away (/agents log %s)", style.Glyphs().Ellipsis, plural(len(events), "event"), id)
+	text := fmt.Sprintf("%s %s while you were away (/agents log %s)", style.Glyphs().Ellipsis, textfmt.Plural(len(events), "event"), id)
 	showAgentActivity(indent + style.Subtle.Render(text) + "\n")
 }
 

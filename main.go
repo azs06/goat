@@ -18,10 +18,10 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
-	"github.com/azs06/goat/internal/terminal"
-	"github.com/azs06/goat/internal/workspace"
-
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/terminal"
+	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/workspace"
 )
 
 type config struct {
@@ -744,7 +744,7 @@ func printBanner(cfg *config) {
 	if state, ok := readGitState(); ok {
 		git = state.footerText()
 	}
-	fmt.Println(renderBanner(cfg.model.String(), string(cfg.reasoningEffort), shortenHome(cwd, home), git, terminalWidth()))
+	fmt.Println(renderBanner(cfg.model.String(), string(cfg.reasoningEffort), textfmt.ShortenHome(cwd, home), git, terminalWidth()))
 }
 
 // printModelLine restates the banner's model row after the model or effort changed, so
@@ -777,7 +777,7 @@ func footerParts(cfg *config) []string {
 	var cache string
 	if !cfg.conversation.conversation.IsEmpty() {
 		if entries, err := loadConversationHistoryEntries(); err == nil {
-			parts = append(parts, "~"+formatTokenCount(estimateConversationTokens(entries))+" ctx")
+			parts = append(parts, "~"+textfmt.TokenCount(estimateConversationTokens(entries))+" ctx")
 			cache = conversationCacheUsage(entries).cacheHitText()
 		}
 	}

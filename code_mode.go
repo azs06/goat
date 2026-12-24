@@ -9,6 +9,7 @@ import (
 
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
 )
 
@@ -64,7 +65,7 @@ func (r *nestedRenderer) Start(call provider.ToolCall) func(string, error) {
 	}
 	r.shown++
 	width := toolRenderWidth() - len(nestedIndent)
-	r.print(indentBlock(renderToolHeader(call, width), nestedIndent))
+	r.print(textfmt.Indent(renderToolHeader(call, width), nestedIndent))
 	return func(output string, err error) {
 		elapsed := time.Since(started) - (inputWaited(r.inputWait) - waitedBefore)
 		first, _, _ := strings.Cut(renderToolResult(call, output, err, elapsed, width), "\n")
@@ -76,7 +77,7 @@ func (r *nestedRenderer) Start(call provider.ToolCall) func(string, error) {
 func (r *nestedRenderer) finish() {
 	if r.hidden > 0 {
 		g := style.Glyphs()
-		r.print(nestedIndent + style.Subtle.Render(fmt.Sprintf("%s +%s not shown", g.Ellipsis, plural(r.hidden, "call"))))
+		r.print(nestedIndent + style.Subtle.Render(fmt.Sprintf("%s +%s not shown", g.Ellipsis, textfmt.Plural(r.hidden, "call"))))
 	}
 }
 

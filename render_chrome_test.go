@@ -1,7 +1,6 @@
 package main
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -10,23 +9,9 @@ import (
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/testutil"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
 )
-
-func TestShortenHome(t *testing.T) {
-	cases := []struct{ path, home, want string }{
-		{"/Users/me/code/goat", "/Users/me", "~/code/goat"},
-		{"/Users/me", "/Users/me", "~"},
-		{"/Users/meow/x", "/Users/me", "/Users/meow/x"},
-		{"/tmp", "", "/tmp"},
-	}
-	for _, tc := range cases {
-		tc.path, tc.home, tc.want = filepath.FromSlash(tc.path), filepath.FromSlash(tc.home), filepath.FromSlash(tc.want)
-		if got := shortenHome(tc.path, tc.home); got != tc.want {
-			t.Errorf("shortenHome(%q, %q) = %q, want %q", tc.path, tc.home, got, tc.want)
-		}
-	}
-}
 
 func TestTruncateToWidth(t *testing.T) {
 	testutil.WithColor(t, true)
@@ -76,14 +61,6 @@ func TestRenderFooterFitsWidth(t *testing.T) {
 	}
 	if !strings.Contains(style.StripANSI(renderFooter([]string{"m", "effort low"}, 80)), "m · effort low") {
 		t.Errorf("footer parts not joined")
-	}
-}
-
-func TestFormatTokenCount(t *testing.T) {
-	for tokens, want := range map[int64]string{0: "0", 850: "850", 1000: "1k", 12345: "12k", 150500: "151k"} {
-		if got := formatTokenCount(tokens); got != want {
-			t.Errorf("formatTokenCount(%d) = %q, want %q", tokens, got, want)
-		}
 	}
 }
 
@@ -202,25 +179,13 @@ func TestRenderToolList(t *testing.T) {
 	colored := style.StripANSI(renderToolList())
 	flat := strings.Join(strings.Fields(colored), " ")
 	for _, spec := range slices.Concat(tools.Specs, tools.AgentSpecs) {
-		if !strings.Contains(flat, strings.Join(strings.Fields(firstSentence(spec.Description)), " ")) {
+		if !strings.Contains(flat, strings.Join(strings.Fields(textfmt.FirstSentence(spec.Description)), " ")) {
 			t.Errorf("colored tool list lost %s's summary:\n%s", spec.Name, colored)
 		}
 	}
 	for _, line := range strings.Split(colored, "\n") {
 		if style.VisibleWidth(line) >= terminalWidth() {
 			t.Errorf("line too wide: %q", line)
-		}
-	}
-}
-
-func TestFirstSentence(t *testing.T) {
-	for in, want := range map[string]string{
-		"Read a file. Set preview=true.": "Read a file.",
-		"Glob like *.go or cmd/*.go.":    "Glob like *.go or cmd/*.go.",
-		"No period":                      "No period",
-	} {
-		if got := firstSentence(in); got != want {
-			t.Errorf("firstSentence(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

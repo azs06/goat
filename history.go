@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/provider"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -272,8 +273,8 @@ func recordHistoryLocked(entry historyEntry, warn warnFunc) {
 	if entry.ConversationID == "" {
 		entry.ConversationID = activeConversationID
 	}
-	entry.Content = truncateToolOutputCharsForModel(provider.HideEndpointPaths(entry.Content), maxHistoryFieldChars)
-	entry.Arguments = truncateToolOutputCharsForModel(entry.Arguments, maxHistoryFieldChars)
+	entry.Content = textfmt.OmitMiddle(provider.HideEndpointPaths(entry.Content), maxHistoryFieldChars)
+	entry.Arguments = textfmt.OmitMiddle(entry.Arguments, maxHistoryFieldChars)
 	if err := historyEntryAppender(entry); err != nil {
 		warn("failed to save history: %v", err)
 	}

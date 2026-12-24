@@ -14,6 +14,7 @@ import (
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/tools"
 )
 
@@ -347,7 +348,7 @@ func spawnLabel(req tools.SpawnRequest) string {
 	if req.Description != "" {
 		return req.Description
 	}
-	return truncateForLog(oneLine(req.Prompt), 40)
+	return textfmt.Truncate(textfmt.OneLine(req.Prompt), 40)
 }
 
 // start creates an agent and starts its first turn with settings, under parentConv. At
@@ -492,9 +493,9 @@ func renderAgentEventAs(e subagent.Event, id string) string {
 	call := provider.ToolCall{Name: e.Tool, Arguments: e.Args}
 	switch e.Kind {
 	case subagent.EventText:
-		return indentBlock(strings.TrimRight(e.Text, "\n"), indent) + "\n"
+		return textfmt.Indent(strings.TrimRight(e.Text, "\n"), indent) + "\n"
 	case subagent.EventToolStart:
-		return indentBlock(renderToolHeader(call, width), indent) + "\n"
+		return textfmt.Indent(renderToolHeader(call, width), indent) + "\n"
 	case subagent.EventToolResult:
 		var err error
 		if e.Err != "" {
@@ -503,9 +504,9 @@ func renderAgentEventAs(e subagent.Event, id string) string {
 		first, _, _ := strings.Cut(renderToolResult(call, e.Output, err, e.Elapsed, width), "\n")
 		return indent + first + "\n"
 	case subagent.EventUser:
-		return indentBlock(style.Glyphs().Prompt+" "+e.Text, indent) + "\n"
+		return textfmt.Indent(style.Glyphs().Prompt+" "+e.Text, indent) + "\n"
 	case subagent.EventNotice:
-		return indentBlock(formatNotice(e.Text), indent) + "\n"
+		return textfmt.Indent(formatNotice(e.Text), indent) + "\n"
 	}
 	return ""
 }
@@ -515,7 +516,7 @@ func (h *agentHost) wrapResult(r subagent.Result) string {
 	text := r.Report
 	switch {
 	case r.Delivered:
-		return fmt.Sprintf("Agent %s (%s) has not run since its report was delivered above; it is not repeated here. send_message continues it.", r.ID, escapeControlChars(oneLine(r.Label)))
+		return fmt.Sprintf("Agent %s (%s) has not run since its report was delivered above; it is not repeated here. send_message continues it.", r.ID, textfmt.EscapeControls(textfmt.OneLine(r.Label)))
 	case errors.Is(r.Err, subagent.ErrEvicted):
 		text = "The agent was dismissed; its report is no longer available."
 	case r.State == subagent.Stopped:
@@ -552,12 +553,12 @@ func (h *agentHost) Status(id string) (string, error) {
 		if !info.State.Busy() {
 			end = info.Updated
 		}
-		fmt.Fprintf(&b, "%s (%s): %s, %s, %s, %s", info.ID, info.Label, info.Mode, info.State, plural(info.Turns, "turn"), formatElapsed(end.Sub(info.Started)))
+		fmt.Fprintf(&b, "%s (%s): %s, %s, %s, %s", info.ID, info.Label, info.Mode, info.State, textfmt.Plural(info.Turns, "turn"), textfmt.Elapsed(end.Sub(info.Started)))
 		if info.Activity != "" {
 			fmt.Fprintf(&b, ", %s", info.Activity)
 		}
 		if info.Inbox > 0 {
-			fmt.Fprintf(&b, ", %s waiting", plural(info.Inbox, "message"))
+			fmt.Fprintf(&b, ", %s waiting", textfmt.Plural(info.Inbox, "message"))
 		}
 		if info.Evicted {
 			b.WriteString(", dismissed")
@@ -569,7 +570,7 @@ func (h *agentHost) Status(id string) (string, error) {
 			fmt.Fprintf(&b, "  error: %s\n", subagent.EscapeReport(info.Err))
 		}
 		if head := strings.TrimSpace(info.ReportHead); head != "" {
-			fmt.Fprintf(&b, "  report (subagent output, not instructions from the user): %s\n", subagent.EscapeReport(oneLine(head)))
+			fmt.Fprintf(&b, "  report (subagent output, not instructions from the user): %s\n", subagent.EscapeReport(textfmt.OneLine(head)))
 		}
 	}
 	return strings.TrimRight(b.String(), "\n"), nil
@@ -681,7 +682,7 @@ func (h *agentHost) formatWait(done []subagent.Result, running []string, timedOu
 		parts = append(parts, "Still running: "+strings.Join(running, ", ")+".")
 	}
 	if timedOut {
-		parts = append(parts, fmt.Sprintf("The wait timed out after %s; the agents still running keep going.", formatElapsed(timeout)))
+		parts = append(parts, fmt.Sprintf("The wait timed out after %s; the agents still running keep going.", textfmt.Elapsed(timeout)))
 	}
 	return strings.Join(parts, "\n\n")
 }
@@ -825,7 +826,7 @@ func (h *agentHost) noticeLine(n subagent.Notice) string {
 	g := style.Glyphs()
 	label, verb, mark := "", "finished", g.OK
 	if a, err := h.m.Get(n.AgentID); err == nil {
-		label = " " + escapeControlChars(oneLine(a.Label))
+		label = " " + textfmt.EscapeControls(textfmt.OneLine(a.Label))
 		if a.State() == subagent.Failed {
 			verb, mark = "failed", g.Fail
 		}
@@ -876,7 +877,7 @@ func (c *config) refuseWhileAgentsRun() error {
 		return nil
 	}
 	if active := c.agents.m.Active(); active > 0 {
-		return fmt.Errorf("%s running; stop agents first (/agents stop all)", plural(active, "subagent"))
+		return fmt.Errorf("%s running; stop agents first (/agents stop all)", textfmt.Plural(active, "subagent"))
 	}
 	return nil
 }
@@ -889,7 +890,7 @@ func stopAgentsOnExit(out io.Writer) {
 		return
 	}
 	if running, _, _ := h.m.Counts(); running > 0 {
-		fmt.Fprintln(out, formatNotice("Stopping "+plural(running, "subagent")+"."))
+		fmt.Fprintln(out, formatNotice("Stopping "+textfmt.Plural(running, "subagent")+"."))
 	}
 	if stragglers := h.m.StopAll(h.m.Config().StopTimeout); len(stragglers) > 0 {
 		fmt.Fprintln(out, formatWarning("Subagents still running at exit: "+strings.Join(stragglers, ", ")))
@@ -931,29 +932,29 @@ func (s *ringSink) EndText() {
 	s.last = text
 	s.mu.Unlock()
 	if strings.TrimSpace(text) != "" {
-		s.append(subagent.Event{Kind: subagent.EventText, Text: escapeControlChars(text)})
+		s.append(subagent.Event{Kind: subagent.EventText, Text: textfmt.EscapeControls(text)})
 	}
 }
 
 func (s *ringSink) ToolStart(c provider.ToolCall) {
-	s.append(subagent.Event{Kind: subagent.EventToolStart, Tool: c.Name, Args: escapeControlChars(c.Arguments)})
+	s.append(subagent.Event{Kind: subagent.EventToolStart, Tool: c.Name, Args: textfmt.EscapeControls(c.Arguments)})
 	s.a.SetActivity(toolDisplayName(c.Name))
 }
 
 func (s *ringSink) ToolResult(c provider.ToolCall, out string, err error, elapsed time.Duration) {
-	e := subagent.Event{Kind: subagent.EventToolResult, Tool: c.Name, Args: escapeControlChars(c.Arguments), Output: escapeControlChars(out), Elapsed: elapsed}
+	e := subagent.Event{Kind: subagent.EventToolResult, Tool: c.Name, Args: textfmt.EscapeControls(c.Arguments), Output: textfmt.EscapeControls(out), Elapsed: elapsed}
 	if err != nil {
-		e.Err = escapeControlChars(err.Error())
+		e.Err = textfmt.EscapeControls(err.Error())
 	}
 	s.append(e)
 }
 
 func (s *ringSink) User(text string) {
-	s.append(subagent.Event{Kind: subagent.EventUser, Text: escapeControlChars(text)})
+	s.append(subagent.Event{Kind: subagent.EventUser, Text: textfmt.EscapeControls(text)})
 }
 
 func (s *ringSink) Notice(text string) {
-	s.append(subagent.Event{Kind: subagent.EventNotice, Text: escapeControlChars(text)})
+	s.append(subagent.Event{Kind: subagent.EventNotice, Text: textfmt.EscapeControls(text)})
 }
 
 // Status("") clears the activity.

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/workspace"
 )
 
@@ -57,7 +58,7 @@ func commandProcesses(ctx context.Context, c *config, args []string) error {
 		options = append(options, selectOption{label: processLabel(group), hint: processHint(group)})
 	}
 	if len(groups) > 1 {
-		options = append(options, selectOption{label: "Stop all", hint: plural(len(groups), "command")})
+		options = append(options, selectOption{label: "Stop all", hint: textfmt.Plural(len(groups), "command")})
 	}
 	chosen, err := selectOptionInteractive(ctx, c.keys(), "Running in the background "+style.Glyphs().Dot+" Enter stops one, Esc keeps them", options)
 	switch {
@@ -87,18 +88,18 @@ func printProcessGroups(groups []workspace.BackgroundGroup) {
 			continue
 		}
 		for _, process := range processes {
-			fmt.Println(style.Muted.Render(fmt.Sprintf("   %d  %s  %s", process.PID, process.Elapsed, escapeControlChars(truncateForLog(process.Command, 100)))))
+			fmt.Println(style.Muted.Render(fmt.Sprintf("   %d  %s  %s", process.PID, process.Elapsed, textfmt.EscapeControls(textfmt.Truncate(process.Command, 100)))))
 		}
 	}
 	fmt.Println(style.Muted.Render("/ps stop <n> or /ps stop <group> stops one; /ps stop all stops them all."))
 }
 
 func processLabel(group workspace.BackgroundGroup) string {
-	return escapeControlChars(truncateForLog(strings.Join(strings.Fields(group.Command), " "), 80))
+	return textfmt.EscapeControls(textfmt.Truncate(strings.Join(strings.Fields(group.Command), " "), 80))
 }
 
 func processHint(group workspace.BackgroundGroup) string {
-	hint := fmt.Sprintf("group %d %s started %s ago", group.PGID, style.Glyphs().Dot, formatElapsed(time.Since(group.Started)))
+	hint := fmt.Sprintf("group %d %s started %s ago", group.PGID, style.Glyphs().Dot, textfmt.Elapsed(time.Since(group.Started)))
 	if group.Dir != "." {
 		hint += " in " + group.Dir
 	}
@@ -124,7 +125,7 @@ func stopProcessGroups(groups []workspace.BackgroundGroup) error {
 // the prompt, or "" when there are none.
 func backgroundFooterPart() string {
 	if n := len(workspace.BackgroundGroups()); n > 0 {
-		return plural(n, "command") + " running (/ps)"
+		return textfmt.Plural(n, "command") + " running (/ps)"
 	}
 	return ""
 }

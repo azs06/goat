@@ -14,9 +14,9 @@ import (
 
 	"github.com/azs06/goat/internal/markdown"
 	"github.com/azs06/goat/internal/provider"
-	"github.com/azs06/goat/internal/tools"
-
 	"github.com/azs06/goat/internal/style"
+	"github.com/azs06/goat/internal/textfmt"
+	"github.com/azs06/goat/internal/tools"
 )
 
 const (
@@ -181,7 +181,7 @@ func sleepWithContext(ctx context.Context, delay time.Duration) error {
 // the window title. Lines are printed above the spinner, which stays under them with
 // the input line, so where to type never disappears while the reply streams.
 func printModelText(md *markdown.Stream, text string) {
-	text = escapeControlChars(strings.ReplaceAll(text, "\r", ""))
+	text = textfmt.EscapeControls(strings.ReplaceAll(text, "\r", ""))
 	if !style.Enabled() || md == nil {
 		fmt.Print(text)
 		return
@@ -224,43 +224,13 @@ func executeStreamedResponse(ctx context.Context, p provider.Provider, req provi
 			break
 		}
 
-		sinkWarnf(sink, "%v; retrying in %s (%d/%d)", shortError(err), delay.Round(time.Millisecond), attempt+1, maxStreamRateLimitRetries)
+		sinkWarnf(sink, "%v; retrying in %s (%d/%d)", textfmt.ShortError(err), delay.Round(time.Millisecond), attempt+1, maxStreamRateLimitRetries)
 		if err := streamRetrySleeper(ctx, delay); err != nil {
 			return nil, false, err
 		}
 	}
 
 	return nil, false, fmt.Errorf("request failed after %d rate-limit retry attempt(s): %w", maxStreamRateLimitRetries, lastErr)
-}
-
-func shortError(err error) string {
-	message := err.Error()
-	if line, _, found := strings.Cut(message, "\n"); found {
-		message = line
-	}
-	return truncateForLog(message, 200)
-}
-
-func indentBlock(text, prefix string) string {
-	if text == "" {
-		return ""
-	}
-	lines := strings.Split(text, "\n")
-	for i := range lines {
-		lines[i] = prefix + lines[i]
-	}
-	return strings.Join(lines, "\n")
-}
-
-func truncateForLog(text string, max int) string {
-	runes := []rune(text)
-	if len(runes) <= max {
-		return text
-	}
-	if max < 4 {
-		return string(runes[:max])
-	}
-	return string(runes[:max-3]) + "..."
 }
 
 func toolOutputBudgetForModel(toolName string) (int, int) {
@@ -275,54 +245,10 @@ func toolOutputBudgetForModel(toolName string) (int, int) {
 	}
 }
 
-func truncateToolOutputLinesForModel(text string, maxLines int) string {
-	if text == "" || maxLines <= 0 {
-		return text
-	}
-
-	lines := strings.Split(text, "\n")
-	if len(lines) <= maxLines {
-		return text
-	}
-
-	headCount := maxLines / 2
-	tailCount := maxLines - headCount
-	if headCount == 0 || tailCount == 0 {
-		return text
-	}
-
-	omitted := len(lines) - headCount - tailCount
-	truncated := append([]string{}, lines[:headCount]...)
-	truncated = append(truncated, fmt.Sprintf("[... %d line(s) omitted for token safety ...]", omitted))
-	truncated = append(truncated, lines[len(lines)-tailCount:]...)
-	return strings.Join(truncated, "\n")
-}
-
-func charOmissionMarker(omitted int) string {
-	return fmt.Sprintf("\n[... %d character(s) omitted for token safety ...]\n", omitted)
-}
-
-func truncateToolOutputCharsForModel(text string, maxChars int) string {
-	runes := []rune(text)
-	if maxChars <= 0 || len(runes) <= maxChars {
-		return text
-	}
-
-	// Size the marker for the worst case; the real omitted count has no more digits.
-	available := maxChars - len([]rune(charOmissionMarker(len(runes))))
-	if maxChars < 80 || available < 2 {
-		return string(runes[:maxChars])
-	}
-
-	headCount := available / 2
-	tailCount := available - headCount
-	return string(runes[:headCount]) + charOmissionMarker(len(runes)-headCount-tailCount) + string(runes[len(runes)-tailCount:])
-}
-
 func prepareToolOutputForModel(toolName, output string) string {
 	maxChars, maxLines := toolOutputBudgetForModel(toolName)
-	output = truncateToolOutputLinesForModel(output, maxLines)
-	output = truncateToolOutputCharsForModel(output, maxChars)
+	output = textfmt.OmitMiddleLines(output, maxLines)
+	output = textfmt.OmitMiddle(output, maxChars)
 	return output
 }
 
@@ -557,7 +483,7 @@ func sendPromptStream(ctx context.Context, p provider.Provider, prompt string, c
 		if err != nil {
 			opts.record(historyEntry{Type: "error", Content: err.Error(), ResponseID: req.Conversation.ResponseID, Status: "error", Provider: providerName})
 			if isContextOverflowError(err) || provider.IsRequestTooLarge(err) {
-				err = fmt.Errorf("%w (%v)", errContextExceeded, shortError(err))
+				err = fmt.Errorf("%w (%v)", errContextExceeded, textfmt.ShortError(err))
 			}
 			return conversationState{conversation: req.Conversation, pendingToolResults: req.ToolResults, pendingText: carried}, err
 		}
@@ -666,29 +592,18 @@ func sendPromptStream(ctx context.Context, p provider.Provider, prompt string, c
 			if text := opts.takeSteering(); text != "" {
 				opts.sink.User(text)
 				opts.record(historyEntry{Type: "user", Content: text, Provider: providerName})
-				carried = joinNonEmpty(carried, text)
-				req.UserText = joinNonEmpty(req.UserText, text)
+				carried = textfmt.JoinNonEmpty(carried, text)
+				req.UserText = textfmt.JoinNonEmpty(req.UserText, text)
 			}
 		}
 		if opts.takeNotices != nil {
 			if text := opts.takeNotices(); text != "" {
 				opts.record(historyEntry{Type: "user", Content: text, Provider: providerName})
-				carried = joinNonEmpty(carried, text)
-				req.UserText = joinNonEmpty(req.UserText, text)
+				carried = textfmt.JoinNonEmpty(carried, text)
+				req.UserText = textfmt.JoinNonEmpty(req.UserText, text)
 			}
 		}
 	}
-}
-
-// joinNonEmpty joins a and b with a blank line, or returns the one that is not empty.
-func joinNonEmpty(a, b string) string {
-	if a == "" {
-		return b
-	}
-	if b == "" {
-		return a
-	}
-	return a + "\n\n" + b
 }
 
 // resultImages collects the images tool results carry, in order.

@@ -14,6 +14,7 @@ import (
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
+	"github.com/azs06/goat/internal/textfmt"
 )
 
 // uiTestHost is a host whose agents run run instead of real turns, with cfg's agents
@@ -135,7 +136,7 @@ func TestAgentPickerRows(t *testing.T) {
 		{"main", "the main conversation", ""},
 		{"a2  fix flaky test", "▶ running · 12s · Read", "Running"},
 		{"a3  asks", "◌ needs approval · 5s · working", "Needs approval"},
-		{"a1  done one", "· idle · 1m 0s · " + truncateForLog(long, 60), "Finished"},
+		{"a1  done one", "· idle · 1m 0s · " + textfmt.Truncate(long, 60), "Finished"},
 		{"a4  broke", "✗ failed · 0s · boom", "Finished"},
 		{"a5  halted\\x1b[2J", "■ stopped · 0s", "Finished"},
 	}
