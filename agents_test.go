@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
@@ -159,11 +160,11 @@ func agentTestConfig(t *testing.T, fake *routedAnthropic, limits subagent.Config
 	t.Helper()
 	cfg := seamConfig(t, fake.provider())
 	cfg.interactive = interactive
-	sessionSaver = func(string, savedSession) error { return nil }
-	t.Cleanup(func() { sessionSaver = writeSessionFile })
-	previous := activeConversationID
-	activeConversationID = "c-main-test"
-	t.Cleanup(func() { activeConversationID = previous })
+	sessionSaver = func(string, history.Session) error { return nil }
+	t.Cleanup(func() { sessionSaver = history.WriteSession })
+	previous := history.ActiveConversationID
+	history.ActiveConversationID = "c-main-test"
+	t.Cleanup(func() { history.ActiveConversationID = previous })
 	h := newAgentHost(cfg, limits, interactive)
 	cfg.agents = h
 	t.Cleanup(func() { h.m.StopAll(3 * time.Second) })
@@ -207,9 +208,9 @@ func TestSubagentsRunBesideTheMainTurn(t *testing.T) {
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
 	os.WriteFile("a.txt", []byte("A\n"), 0o644)
 	os.WriteFile("b.txt", []byte("B\n"), 0o644)
-	var sessions []savedSession
+	var sessions []history.Session
 	var sessionsMu sync.Mutex
-	sessionSaver = func(_ string, s savedSession) error {
+	sessionSaver = func(_ string, s history.Session) error {
 		sessionsMu.Lock()
 		defer sessionsMu.Unlock()
 		sessions = append(sessions, s)
@@ -250,12 +251,12 @@ func TestSubagentsRunBesideTheMainTurn(t *testing.T) {
 	}
 
 	// History: the children's entries carry their own conversation and main's id.
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	children := map[string]bool{}
-	var mainOnly []historyEntry
+	var mainOnly []history.Entry
 	for _, entry := range entries {
 		switch {
 		case entry.ParentID != "":
@@ -276,7 +277,7 @@ func TestSubagentsRunBesideTheMainTurn(t *testing.T) {
 		}
 	}
 	// Main's own view of its conversation leaves the children out.
-	if got := historyEntriesSinceLastReset(entries); len(got) != len(mainOnly) {
+	if got := history.ActiveEntries(entries); len(got) != len(mainOnly) {
 		t.Errorf("main's conversation has %d entries, want %d", len(got), len(mainOnly))
 	}
 	if estimateConversationTokens(entries) != estimateConversationTokens(mainOnly) {
@@ -641,7 +642,7 @@ func TestBackgroundReportIsDeliveredOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, "a3 to finish", func() bool { running, _, _ := h.m.Counts(); return running == 0 })
-	activeConversationID = "c-other"
+	history.ActiveConversationID = "c-other"
 	out = captureTerminal(t, func() { collectAgentNotices(cfg) })
 	if len(cfg.agentNotices) != 0 || !strings.Contains(out, "a3 three finished") {
 		t.Errorf("expected another conversation's notice shown only: %q %v", out, cfg.agentNotices)

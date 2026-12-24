@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/textfmt"
@@ -116,7 +117,7 @@ func (h *agentHost) PrestartSpawns(ctx context.Context, reqs []tools.SpawnReques
 		if req.CallID == "" {
 			continue
 		}
-		g.members = append(g.members, &groupMember{group: g, req: req, label: spawnLabel(req), settings: settings, parentConv: activeConversationID})
+		g.members = append(g.members, &groupMember{group: g, req: req, label: spawnLabel(req), settings: settings, parentConv: history.ActiveConversationID})
 	}
 	if len(g.members) < 2 {
 		return func() {}

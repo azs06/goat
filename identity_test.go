@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
 )
@@ -51,7 +52,7 @@ func TestEachPromptNamesTheModelInUse(t *testing.T) {
 	}
 
 	// The history keeps what the user typed.
-	entries, _ := loadConversationHistoryEntries()
+	entries, _ := history.Load()
 	for _, entry := range entries {
 		if entry.Type == "user" && strings.Contains(entry.Content, "goat is using") {
 			t.Errorf("the note leaked into the history: %q", entry.Content)

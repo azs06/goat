@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
 )
@@ -66,9 +67,9 @@ func TestSinkTurnWritesNothingToTheTerminal(t *testing.T) {
 	chdirForTest(t, t.TempDir())
 	// Color on, so a stray spinner or markdown render would write.
 	testutil.WithColor(t, true)
-	previous := activeConversationID
-	t.Cleanup(func() { activeConversationID = previous })
-	activeConversationID = "c-main"
+	previous := history.ActiveConversationID
+	t.Cleanup(func() { history.ActiveConversationID = previous })
+	history.ActiveConversationID = "c-main"
 
 	var long []string
 	for i := 1; i <= 1000; i++ {
@@ -115,7 +116,7 @@ func TestSinkTurnWritesNothingToTheTerminal(t *testing.T) {
 		t.Errorf("expected the nested call inside the script's events:\n%s", events)
 	}
 
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,8 +161,8 @@ func TestRecordToolOutputNumberedIsUniqueUnderConcurrency(t *testing.T) {
 			opts := turnOptions{conversationID: fmt.Sprint("c-", g), parentID: "c-main"}
 			for i := range each {
 				response := fmt.Sprintf("r%d-%d", g, i)
-				opts.record(historyEntry{Type: "tool_call", ToolName: "read_file", ResponseID: response})
-				n, ok := recordToolOutputNumbered(opts.stamp(historyEntry{Type: "tool_output", ToolName: "read_file", Content: response, ResponseID: response, Status: "ok"}), warnf)
+				opts.record(history.Entry{Type: "tool_call", ToolName: "read_file", ResponseID: response})
+				n, ok := history.RecordOutput(opts.stamp(history.Entry{Type: "tool_output", ToolName: "read_file", Content: response, ResponseID: response, Status: "ok"}), warnf)
 				if !ok {
 					t.Error("expected a number")
 					return

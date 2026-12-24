@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/markdown"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
@@ -125,8 +126,8 @@ type turnOptions struct {
 }
 
 // record saves entry to the history as part of the turn's conversation.
-func (o turnOptions) record(entry historyEntry) {
-	recordHistoryWarn(o.stamp(entry), o.warnf)
+func (o turnOptions) record(entry history.Entry) {
+	history.RecordWarn(o.stamp(entry), o.warnf)
 }
 
 // warnf warns about the turn through its sink: on the terminal for main, in the
@@ -140,7 +141,7 @@ func (o turnOptions) warnf(format string, args ...any) {
 }
 
 // stamp marks entry as part of the turn's conversation when the turn has its own.
-func (o turnOptions) stamp(entry historyEntry) historyEntry {
+func (o turnOptions) stamp(entry history.Entry) history.Entry {
 	if o.conversationID != "" && entry.ConversationID == "" {
 		entry.ConversationID = o.conversationID
 	}
@@ -298,7 +299,7 @@ func runToolCalls(ctx context.Context, providerName string, opts turnOptions, re
 	for i, toolCall := range resp.ToolCalls {
 		if ctx.Err() != nil {
 			skipped := fmt.Sprintf("Tool %s was not run because the user interrupted the turn.", toolCall.Name)
-			opts.record(historyEntry{Type: "tool_output", ToolName: toolCall.Name, Content: skipped, ResponseID: resp.ID, Status: "skipped", Provider: providerName})
+			opts.record(history.Entry{Type: "tool_output", ToolName: toolCall.Name, Content: skipped, ResponseID: resp.ID, Status: "skipped", Provider: providerName})
 			results = append(results, provider.ToolResult{CallID: toolCall.ID, Name: toolCall.Name, Output: skipped, IsError: true})
 			continue
 		}
@@ -308,7 +309,7 @@ func runToolCalls(ctx context.Context, providerName string, opts turnOptions, re
 		}
 
 		opts.sink.ToolStart(toolCall)
-		opts.record(withUsage(historyEntry{Type: "tool_call", ToolName: toolCall.Name, Arguments: toolCall.Arguments, ResponseID: resp.ID, Provider: providerName}, resp.Usage, opts.model))
+		opts.record(history.WithUsage(history.Entry{Type: "tool_call", ToolName: toolCall.Name, Arguments: toolCall.Arguments, ResponseID: resp.ID, Provider: providerName}, resp.Usage, opts.model))
 
 		// Time spent waiting on the user (a run_bash approval) is not the tool's run time.
 		started, waitedBefore := time.Now(), inputWaited(opts.inputWait)
@@ -338,7 +339,7 @@ func runToolCalls(ctx context.Context, providerName string, opts turnOptions, re
 		result := provider.ToolResult{CallID: toolCall.ID, Name: toolCall.Name}
 		// A run_code script that fails after a nested view_image still shows its image.
 		result.Images = shown
-		output := historyEntry{Type: "tool_output", ToolName: toolCall.Name, ResponseID: resp.ID, Provider: providerName, Images: len(shown)}
+		output := history.Entry{Type: "tool_output", ToolName: toolCall.Name, ResponseID: resp.ID, Provider: providerName, Images: len(shown)}
 		if err != nil {
 			output.Content, output.Status = err.Error(), "error"
 			result.Output = fmt.Sprintf("Tool %s failed: %v", toolCall.Name, err)
@@ -352,7 +353,7 @@ func runToolCalls(ctx context.Context, providerName string, opts turnOptions, re
 		// The history keeps the whole output, so the model can read what was cut. Other
 		// agents append to the same history, so the number is taken as it is recorded.
 		if result.Output != full && toolCall.Name != "read_output" {
-			if n, ok := recordToolOutputNumbered(opts.stamp(output), opts.warnf); ok {
+			if n, ok := history.RecordOutput(opts.stamp(output), opts.warnf); ok {
 				result.Output += tools.ShortenedNote(n)
 			}
 		} else {
@@ -366,13 +367,13 @@ func runToolCalls(ctx context.Context, providerName string, opts turnOptions, re
 
 // toolOutputs is where read_output finds the outputs of earlier calls: the history,
 // by number. Problems reading it are reported to warn.
-func toolOutputs(warn warnFunc) tools.OutputSource {
+func toolOutputs(warn history.WarnFunc) tools.OutputSource {
 	return func(n int) (string, string, error) {
-		run, err := toolOutputNumbered(n, warn)
+		run, err := history.ToolRunNumbered(n, warn)
 		if err != nil {
 			return "", "", err
 		}
-		return toolTitle(run.call.ToolName, run.call.Arguments), run.output.Content, nil
+		return toolTitle(run.Call.ToolName, run.Call.Arguments), run.Output.Content, nil
 	}
 }
 
@@ -441,7 +442,7 @@ func sendPromptStream(ctx context.Context, p provider.Provider, prompt string, c
 	if opts.sink == nil {
 		opts.sink = &terminalSink{}
 	}
-	opts.record(historyEntry{Type: "user", Content: prompt, Provider: providerName, Images: len(opts.images)})
+	opts.record(history.Entry{Type: "user", Content: prompt, Provider: providerName, Images: len(opts.images)})
 
 	system, specs := promptFor(opts.codeMode, !opts.subagent)
 	req := provider.Request{
@@ -481,7 +482,7 @@ func sendPromptStream(ctx context.Context, p provider.Provider, prompt string, c
 	for round := 1; ; round++ {
 		resp, _, err := executeStreamedResponse(ctx, p, req, opts.sink)
 		if err != nil {
-			opts.record(historyEntry{Type: "error", Content: err.Error(), ResponseID: req.Conversation.ResponseID, Status: "error", Provider: providerName})
+			opts.record(history.Entry{Type: "error", Content: err.Error(), ResponseID: req.Conversation.ResponseID, Status: "error", Provider: providerName})
 			if isContextOverflowError(err) || provider.IsRequestTooLarge(err) {
 				err = fmt.Errorf("%w (%v)", errContextExceeded, textfmt.ShortError(err))
 			}
@@ -491,7 +492,7 @@ func sendPromptStream(ctx context.Context, p provider.Provider, prompt string, c
 		if resp.Stop == provider.StopRefusal {
 			// The declined output is discarded; anything this request carried is still owed.
 			err := fmt.Errorf("the model declined to answer%s; rephrase the request or switch models with /model", detailSuffix(resp.RefusalDetail))
-			opts.record(historyEntry{Type: "error", Content: err.Error(), ResponseID: resp.ID, Status: "refused", Provider: providerName})
+			opts.record(history.Entry{Type: "error", Content: err.Error(), ResponseID: resp.ID, Status: "refused", Provider: providerName})
 			return conversationState{conversation: resp.Conversation, pendingToolResults: req.ToolResults, pendingText: carried}, err
 		}
 
@@ -519,9 +520,9 @@ func sendPromptStream(ctx context.Context, p provider.Provider, prompt string, c
 
 		next := conversationState{conversation: resp.Conversation, pendingToolResults: results}
 		if len(results) == 0 {
-			opts.record(withUsage(historyEntry{Type: "assistant", Content: resp.Text, ResponseID: resp.ID, Provider: providerName}, resp.Usage, opts.model))
+			opts.record(history.WithUsage(history.Entry{Type: "assistant", Content: resp.Text, ResponseID: resp.ID, Provider: providerName}, resp.Usage, opts.model))
 			if stopErr != nil {
-				opts.record(historyEntry{Type: "error", Content: stopErr.Error(), ResponseID: resp.ID, Status: "error", Provider: providerName})
+				opts.record(history.Entry{Type: "error", Content: stopErr.Error(), ResponseID: resp.ID, Status: "error", Provider: providerName})
 				return next, stopErr
 			}
 			if opts.verify == nil || !verified.changed && !verified.failed {
@@ -533,7 +534,7 @@ func sendPromptStream(ctx context.Context, p provider.Provider, prompt string, c
 				if ctx.Err() != nil {
 					status = "interrupted"
 				}
-				opts.record(historyEntry{Type: "error", Content: err.Error(), ResponseID: resp.ID, Status: status, Provider: providerName})
+				opts.record(history.Entry{Type: "error", Content: err.Error(), ResponseID: resp.ID, Status: status, Provider: providerName})
 				return next, err
 			}
 			if failure == "" {
@@ -543,7 +544,7 @@ func sendPromptStream(ctx context.Context, p provider.Provider, prompt string, c
 			if opts.checkpoint != nil {
 				opts.checkpoint(next)
 			}
-			opts.record(historyEntry{Type: "user", Content: failure, Provider: providerName})
+			opts.record(history.Entry{Type: "user", Content: failure, Provider: providerName})
 			req.Conversation = next.conversation
 			req.ToolResults = nil
 			req.UserText = failure
@@ -555,16 +556,16 @@ func sendPromptStream(ctx context.Context, p provider.Provider, prompt string, c
 		}
 
 		if stopErr != nil {
-			opts.record(historyEntry{Type: "error", Content: stopErr.Error(), ResponseID: resp.ID, Status: "error", Provider: providerName})
+			opts.record(history.Entry{Type: "error", Content: stopErr.Error(), ResponseID: resp.ID, Status: "error", Provider: providerName})
 			return next, stopErr
 		}
 		if err := ctx.Err(); err != nil {
-			opts.record(historyEntry{Type: "error", Content: "turn interrupted by the user", ResponseID: resp.ID, Status: "interrupted", Provider: providerName})
+			opts.record(history.Entry{Type: "error", Content: "turn interrupted by the user", ResponseID: resp.ID, Status: "interrupted", Provider: providerName})
 			return next, err
 		}
 		if limit := maxToolRounds(); limit > 0 && round >= limit {
 			err := fmt.Errorf("stopped after %d tool rounds in one turn; send another message to let the agent continue, or raise max_tool_rounds", limit)
-			opts.record(historyEntry{Type: "error", Content: err.Error(), ResponseID: resp.ID, Status: "error", Provider: providerName})
+			opts.record(history.Entry{Type: "error", Content: err.Error(), ResponseID: resp.ID, Status: "error", Provider: providerName})
 			return next, err
 		}
 
@@ -580,7 +581,7 @@ func sendPromptStream(ctx context.Context, p provider.Provider, prompt string, c
 				req.UserText = compactedToolResultsText(next.pendingToolResults)
 				// The results go as text, and their images with it.
 				req.UserImages = resultImages(next.pendingToolResults)
-				opts.record(historyEntry{Type: "user", Content: req.UserText, Provider: providerName})
+				opts.record(history.Entry{Type: "user", Content: req.UserText, Provider: providerName})
 				// The summary's conversation has not been told the model yet.
 				req.UserText = modelNote(opts.model, providerName) + req.UserText
 				if opts.planMode {
@@ -591,14 +592,14 @@ func sendPromptStream(ctx context.Context, p provider.Provider, prompt string, c
 		if opts.takeSteering != nil {
 			if text := opts.takeSteering(); text != "" {
 				opts.sink.User(text)
-				opts.record(historyEntry{Type: "user", Content: text, Provider: providerName})
+				opts.record(history.Entry{Type: "user", Content: text, Provider: providerName})
 				carried = textfmt.JoinNonEmpty(carried, text)
 				req.UserText = textfmt.JoinNonEmpty(req.UserText, text)
 			}
 		}
 		if opts.takeNotices != nil {
 			if text := opts.takeNotices(); text != "" {
-				opts.record(historyEntry{Type: "user", Content: text, Provider: providerName})
+				opts.record(history.Entry{Type: "user", Content: text, Provider: providerName})
 				carried = textfmt.JoinNonEmpty(carried, text)
 				req.UserText = textfmt.JoinNonEmpty(req.UserText, text)
 			}

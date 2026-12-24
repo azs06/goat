@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
@@ -82,7 +83,7 @@ func runVerify(ctx context.Context, command string) (output string, passed bool,
 	arguments, _ := json.Marshal(map[string]string{"command": command})
 	call := provider.ToolCall{ID: verifyToolName, Name: verifyToolName, Arguments: string(arguments)}
 	logToolCallStart(call)
-	recordHistory(historyEntry{Type: "tool_call", ToolName: verifyToolName, Arguments: call.Arguments})
+	history.Record(history.Entry{Type: "tool_call", ToolName: verifyToolName, Arguments: call.Arguments})
 
 	started, waitedBefore := time.Now(), time.Duration(inputWaitTotal.Load())
 	startSpinner("Verifying")
@@ -90,13 +91,13 @@ func runVerify(ctx context.Context, command string) (output string, passed bool,
 	stopSpinner()
 	logToolCallResult(call, output, runErr, time.Since(started)-(time.Duration(inputWaitTotal.Load())-waitedBefore))
 	if runErr != nil {
-		recordHistory(historyEntry{Type: "tool_output", ToolName: verifyToolName, Content: runErr.Error(), Status: "error"})
+		history.Record(history.Entry{Type: "tool_output", ToolName: verifyToolName, Content: runErr.Error(), Status: "error"})
 		if ctx.Err() != nil {
 			return "", false, ctx.Err()
 		}
 		return runErr.Error(), false, nil
 	}
-	recordHistory(historyEntry{Type: "tool_output", ToolName: verifyToolName, Content: output, Status: "ok"})
+	history.Record(history.Entry{Type: "tool_output", ToolName: verifyToolName, Content: output, Status: "ok"})
 	return output, true, nil
 }
 

@@ -1,4 +1,4 @@
-package main
+package history
 
 import (
 	"encoding/json"
@@ -38,7 +38,7 @@ var builtinPrices = map[string]modelPrice{
 		Long: &modelPrice{Input: 0.50, Output: 2.50, CacheRead: 0.05, CacheWrite: 0.625}},
 }
 
-// forPrompt is the price that applies to a request with promptTokens of prompt.
+// forPrompt is the price that applies to a request with PromptTokens of prompt.
 func (p modelPrice) forPrompt(model string, promptTokens int64) modelPrice {
 	if p.Long == nil {
 		return p
@@ -66,11 +66,11 @@ func priceFor(model string) (modelPrice, bool) {
 	userPrices.once.Do(func() {
 		if data, err := os.ReadFile(userPricesPath()); err == nil {
 			if err := json.Unmarshal(data, &userPrices.prices); err != nil {
-				historyWarnf("ignoring %s: %v", userPricesPath(), err)
+				Warnf("ignoring %s: %v", userPricesPath(), err)
 			}
 			for id, price := range userPrices.prices {
 				if price.Long != nil && price.LongAbove <= 0 && provider.KnownLimits(id).PriceStep <= 0 {
-					historyWarnf("%s: %q has a long price but no long_above, and goat knows no price step for it; its long price is not used", userPricesPath(), id)
+					Warnf("%s: %q has a long price but no long_above, and goat knows no price step for it; its long price is not used", userPricesPath(), id)
 				}
 			}
 		}
@@ -88,9 +88,9 @@ func priceFor(model string) (modelPrice, bool) {
 	return modelPrice{}, false
 }
 
-// usageCost sums the cost of the responses in entries. known is false when a response
+// UsageCost sums the cost of the responses in entries. known is false when a response
 // came from a model without a price, in which case cost covers only the priced ones.
-func usageCost(entries []historyEntry) (cost float64, responses int, known bool) {
+func UsageCost(entries []Entry) (cost float64, responses int, known bool) {
 	known = true
 	seen := map[string]bool{}
 	for _, entry := range entries {
@@ -113,8 +113,8 @@ func usageCost(entries []historyEntry) (cost float64, responses int, known bool)
 	return cost, responses, known
 }
 
-// formatCost renders a dollar amount with enough digits to be meaningful.
-func formatCost(cost float64) string {
+// FormatCost renders a dollar amount with enough digits to be meaningful.
+func FormatCost(cost float64) string {
 	switch {
 	case cost == 0:
 		return "$0"
@@ -125,29 +125,4 @@ func formatCost(cost float64) string {
 	default:
 		return fmt.Sprintf("$%.2f", cost)
 	}
-}
-
-// turnUsageText is what the responses recorded after before, the history as it was when
-// the turn started, cost and how much of their input was read from cache. Either is ""
-// when nothing priced, or nothing with usage, was recorded.
-func turnUsageText(before []historyEntry) (cost, cache string) {
-	after, err := loadConversationHistoryEntries()
-	if err != nil || len(after) <= len(before) {
-		return "", ""
-	}
-	turn := after[len(before):]
-	return turnCostText(turn), cacheUsageOf(turn).cacheHitText()
-}
-
-// turnCostText is the cost of a turn's responses, or "" when nothing priced was used.
-func turnCostText(turn []historyEntry) string {
-	cost, responses, known := usageCost(turn)
-	if responses == 0 || (!known && cost == 0) {
-		return ""
-	}
-	text := formatCost(cost)
-	if !known {
-		text += "+"
-	}
-	return text
 }

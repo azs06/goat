@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
@@ -20,11 +21,11 @@ func TestModelSwitchCarryOverKeepsAgentsReporting(t *testing.T) {
 	fake := newRoutedAnthropic(t, map[string][]string{})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
 	spawnFinished(t, fake, h, "switch", "switch report")
-	before := activeConversationID
+	before := history.ActiveConversationID
 	captureTerminal(t, func() {
 		carryOverToModel(cfg, cfg.model, provider.Conversation{Provider: provider.Anthropic}, "summary")
 	})
-	if activeConversationID == before {
+	if history.ActiveConversationID == before {
 		t.Fatal("the switch should rotate the conversation id")
 	}
 	var notices string
@@ -45,9 +46,9 @@ func TestAnInterruptedWaitLeavesTheReportsForTheModel(t *testing.T) {
 		}
 		return "report of " + prompt, nil
 	})
-	previous := activeConversationID
-	activeConversationID = "c-main"
-	t.Cleanup(func() { activeConversationID = previous })
+	previous := history.ActiveConversationID
+	history.ActiveConversationID = "c-main"
+	t.Cleanup(func() { history.ActiveConversationID = previous })
 	a1 := spawnTest(t, h, "one", "quick")
 	spawnTest(t, h, "two", "block")
 	testutil.WaitFor(t, "a1 to finish", func() bool { return a1.State() == subagent.Idle })
@@ -117,14 +118,14 @@ func TestBetweenTurnReportsAreInTheHistory(t *testing.T) {
 		"[[after]]": {testutil.NewSSE("n1").Text("thanks").Stop("end_turn", "")},
 	})
 	cfg, h := agentTestConfig(t, fake, subagent.Config{}, true)
-	activeConversationID = "c-history-test"
+	history.ActiveConversationID = "c-history-test"
 	spawnFinished(t, fake, h, "hist", "histreport-7c1f")
 	captureTerminal(t, func() {
 		if err := runPrompt(context.Background(), cfg, "[[after]] what did it find?"); err != nil {
 			t.Fatal(err)
 		}
 	})
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +206,7 @@ func TestAgentReportIsRecordedOnceAcrossRetries(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(testutil.MessagesOf(t, fake.requests("[[next]]")[0])), "early report") {
 		t.Fatal("the report should go with the retried prompt")
 	}
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		t.Fatal(err)
 	}

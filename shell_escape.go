@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/textfmt"
@@ -62,7 +63,7 @@ func runShellEscape(ctx context.Context, cfg *config, command string) error {
 
 	arguments, _ := json.Marshal(map[string]string{"command": command})
 	call := provider.ToolCall{Name: "run_bash", Arguments: string(arguments)}
-	recordHistory(historyEntry{Type: "tool_call", ToolName: call.Name, Arguments: call.Arguments, Status: "user", Provider: cfg.model.Provider})
+	history.Record(history.Entry{Type: "tool_call", ToolName: call.Name, Arguments: call.Arguments, Status: "user", Provider: cfg.model.Provider})
 
 	started := time.Now()
 	startSpinner("Running " + textfmt.Truncate(strings.Join(strings.Fields(command), " "), 40))
@@ -82,7 +83,7 @@ func runShellEscape(ctx context.Context, cfg *config, command string) error {
 	case err != nil:
 		status, content = "error", err.Error()
 	}
-	recordHistory(historyEntry{Type: "tool_output", ToolName: call.Name, Content: content, Status: status, Provider: cfg.model.Provider})
+	history.Record(history.Entry{Type: "tool_output", ToolName: call.Name, Content: content, Status: status, Provider: cfg.model.Provider})
 	if interrupted {
 		content = "Stopped by the user: " + content
 	}

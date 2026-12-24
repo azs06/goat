@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -194,20 +193,6 @@ func TestDeepSeekModelsAndCredentials(t *testing.T) {
 	}
 	if auth := fake.Request(0).Header.Get("Authorization"); auth != "Bearer ds-key" {
 		t.Fatalf("expected the DeepSeek key on the model list, got %q", auth)
-	}
-}
-
-func TestDeepSeekReasoningRejectionTriggersRecovery(t *testing.T) {
-	workDir := t.TempDir()
-	chdirForTest(t, workDir)
-
-	fake := testutil.NewFakeAnthropic(t)
-	fake.Reject = func(body map[string]any) (int, string, bool) {
-		return http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"The reasoning_content in the thinking mode must be passed back to the API."}}`, true
-	}
-	_, _, err := testutil.NewDeepSeek(fake).Send(context.Background(), provider.Request{Model: "deepseek-flash", UserText: "hi"}, nil)
-	if !provider.IsThinkingBindingError(err) {
-		t.Fatalf("expected the rejection to be recognised, got %v", err)
 	}
 }
 

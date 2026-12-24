@@ -13,90 +13,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/terminal"
 	"github.com/azs06/goat/internal/textfmt"
 	"github.com/azs06/goat/internal/workspace"
 )
 
-// toolRun is a tool call of the active conversation with its recorded output.
-type toolRun struct {
-	call   historyEntry
-	output historyEntry
-}
-
-// pairToolRuns pairs the tool calls in entries with their outputs, oldest first. A call
-// pairs with the first later output of the same conversation, tool and response; calls
-// that never got an output are left out.
-func pairToolRuns(entries []historyEntry) []toolRun {
-	type key struct{ conversation, tool, response string }
-	var runs []toolRun
-	pending := map[key][]historyEntry{}
-	for _, entry := range entries {
-		k := key{entry.ConversationID, entry.ToolName, entry.ResponseID}
-		switch entry.Type {
-		case "tool_call":
-			pending[k] = append(pending[k], entry)
-		case "tool_output":
-			// Outputs follow their calls in order.
-			if calls := pending[k]; len(calls) > 0 {
-				runs = append(runs, toolRun{call: calls[0], output: entry})
-				pending[k] = calls[1:]
-			}
-		}
-	}
-	return runs
-}
-
-// recentToolRuns returns the conversation's tool calls that have output, newest first.
-func recentToolRuns(entries []historyEntry) []toolRun {
-	runs := pairToolRuns(historyEntriesSinceLastReset(entries))
-	for i, j := 0, len(runs)-1; i < j; i, j = i+1, j-1 {
-		runs[i], runs[j] = runs[j], runs[i]
-	}
-	return runs
-}
-
-// toolOutputNumbered is the nth tool call with output in the workspace's history,
-// counting from 1 at its start, for read_output. It reads the history, the same record
-// /output shows. Numbering the whole history, not the conversation, keeps a number valid
-// after the conversation is compacted: the note that gives it can be carried into the
-// new one. Problems reading the history are reported to warn.
-func toolOutputNumbered(n int, warn warnFunc) (toolRun, error) {
-	entries, err := loadHistoryEntries(warn)
-	if err != nil {
-		return toolRun{}, err
-	}
-	runs := pairToolRuns(entries)
-	if n < 1 || n > len(runs) {
-		if len(runs) == 0 {
-			return toolRun{}, fmt.Errorf("there is no output %d; no tool output has been recorded yet", n)
-		}
-		return toolRun{}, fmt.Errorf("there is no output %d; the latest is %d", n, len(runs))
-	}
-	return runs[n-1], nil
-}
-
-// latestToolOutputNumber is the number read_output knows the latest tool output by, or
-// false when the history cannot be read. Another agent may append an output at any
-// time, so the number of an output just recorded comes from recordToolOutputNumbered.
-func latestToolOutputNumber(warn warnFunc) (int, bool) {
-	entries, err := loadHistoryEntries(warn)
-	if err != nil {
-		return 0, false
-	}
-	n := len(pairToolRuns(entries))
-	return n, n > 0
-}
-
 // commandOutput shows the full output of a recent tool call: /output for the latest
 // (or a picker on a terminal), /output N for the Nth latest.
 func commandOutput(ctx context.Context, c *config, args []string) error {
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		return err
 	}
-	runs := recentToolRuns(entries)
+	runs := history.RecentToolRuns(entries)
 	if len(runs) == 0 {
 		return errors.New("no tool has run in this conversation yet")
 	}
@@ -111,7 +42,7 @@ func commandOutput(ctx context.Context, c *config, args []string) error {
 	} else if len(runs) > 1 {
 		options := make([]selectOption, 0, min(len(runs), 50))
 		for i, run := range runs[:min(len(runs), 50)] {
-			options = append(options, selectOption{label: fmt.Sprintf("%d. %s", i+1, textfmt.EscapeControls(toolTitle(run.call.ToolName, run.call.Arguments))), hint: run.output.Status})
+			options = append(options, selectOption{label: fmt.Sprintf("%d. %s", i+1, textfmt.EscapeControls(toolTitle(run.Call.ToolName, run.Call.Arguments))), hint: run.Output.Status})
 		}
 		chosen, err := selectOptionInteractive(ctx, c.keys(), "Show the output of", options)
 		switch {
@@ -126,9 +57,9 @@ func commandOutput(ctx context.Context, c *config, args []string) error {
 	}
 
 	run := runs[index]
-	text := style.Strong.Render(textfmt.EscapeControls(toolTitle(run.call.ToolName, run.call.Arguments))) + "\n" + textfmt.EscapeControls(run.output.Content)
-	if len(run.output.Content) >= maxHistoryFieldChars {
-		text += "\n" + style.Muted.Render(fmt.Sprintf("(the history keeps the first %d characters)", maxHistoryFieldChars))
+	text := style.Strong.Render(textfmt.EscapeControls(toolTitle(run.Call.ToolName, run.Call.Arguments))) + "\n" + textfmt.EscapeControls(run.Output.Content)
+	if len(run.Output.Content) >= history.MaxFieldChars {
+		text += "\n" + style.Muted.Render(fmt.Sprintf("(the history keeps the first %d characters)", history.MaxFieldChars))
 	}
 	return showLong(ctx, c.keys(), text)
 }
@@ -185,17 +116,6 @@ func showLong(ctx context.Context, keys *lineReader, text string) error {
 	return nil
 }
 
-// lastReply is the text of the conversation's latest assistant reply.
-func lastReply(entries []historyEntry) string {
-	entries = historyEntriesSinceLastReset(entries)
-	for i := len(entries) - 1; i >= 0; i-- {
-		if entries[i].Type == "assistant" && strings.TrimSpace(entries[i].Content) != "" {
-			return entries[i].Content
-		}
-	}
-	return ""
-}
-
 // clipboardWriter copies text; a variable so tests do not touch the real clipboard.
 var clipboardWriter = copyToClipboard
 
@@ -221,11 +141,11 @@ func copyToClipboard(text string) (string, error) {
 
 // commandCopy copies the latest reply to the clipboard.
 func commandCopy(ctx context.Context, c *config, args []string) error {
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		return err
 	}
-	reply := lastReply(entries)
+	reply := history.LastReply(entries)
 	if reply == "" {
 		return errors.New("there is no reply to copy yet")
 	}
@@ -238,7 +158,7 @@ func commandCopy(ctx context.Context, c *config, args []string) error {
 }
 
 // transcriptMarkdown renders the conversation as Markdown.
-func transcriptMarkdown(entries []historyEntry, model string) string {
+func transcriptMarkdown(entries []history.Entry, model string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# goat conversation\n\n_%s · exported %s_\n", model, time.Now().Format("2006-01-02 15:04"))
 	fence := func(text string) string {
@@ -248,7 +168,7 @@ func transcriptMarkdown(entries []historyEntry, model string) string {
 		}
 		return marker + "\n" + strings.TrimRight(text, "\n") + "\n" + marker
 	}
-	for _, entry := range historyEntriesSinceLastReset(entries) {
+	for _, entry := range history.ActiveEntries(entries) {
 		switch entry.Type {
 		case "user":
 			fmt.Fprintf(&b, "\n## You\n\n%s\n", strings.TrimSpace(entry.Content))
@@ -282,11 +202,11 @@ func transcriptMarkdown(entries []historyEntry, model string) string {
 
 // commandExport writes the conversation to a Markdown file in the workspace.
 func commandExport(ctx context.Context, c *config, args []string) error {
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		return err
 	}
-	if len(historyEntriesSinceLastReset(entries)) == 0 {
+	if len(history.ActiveEntries(entries)) == 0 {
 		return errors.New("the conversation is empty")
 	}
 	name := "goat-conversation-" + time.Now().Format("20060102-150405") + ".md"

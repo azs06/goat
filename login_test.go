@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/testutil"
@@ -206,10 +207,10 @@ func TestAKeylessStartLeavesTheSessionFilesAlone(t *testing.T) {
 	testutil.SetCredentials(t, false, false)
 	var writes []string
 	previous := sessionSaver
-	sessionSaver = func(path string, _ savedSession) error { writes = append(writes, path); return nil }
+	sessionSaver = func(path string, _ history.Session) error { writes = append(writes, path); return nil }
 	t.Cleanup(func() { sessionSaver = previous })
 
-	saved := &savedSession{Model: "anthropic:claude-opus-5-5", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"n":1}`)}}}
+	saved := &history.Session{Model: "anthropic:claude-opus-5-5", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"n":1}`)}}}
 	cfg := &config{providers: map[string]provider.Provider{}, continueSaved: true}
 	restoreSavedConversation(cfg, saved)
 	if err := commandClear(context.Background(), cfg, nil); err != nil {
@@ -224,7 +225,7 @@ func TestAKeylessStartLeavesTheSessionFilesAlone(t *testing.T) {
 	if err := switchModel(context.Background(), cfg, "anthropic:claude-sonnet-5-5"); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.pendingSaved != nil || len(cfg.conversation.conversation.Messages) != 1 || !slices.Equal(writes, []string{sessionPath}) {
+	if cfg.pendingSaved != nil || len(cfg.conversation.conversation.Messages) != 1 || !slices.Equal(writes, []string{history.SessionPath}) {
 		t.Fatalf("writes %v, conversation %+v", writes, cfg.conversation)
 	}
 }
@@ -397,10 +398,10 @@ func TestAKeylessStartBeginsANewConversationOnceThereIsAModel(t *testing.T) {
 	testutil.SetCredentials(t, false, false)
 	var writes []string
 	previous := sessionSaver
-	sessionSaver = func(path string, _ savedSession) error { writes = append(writes, path); return nil }
+	sessionSaver = func(path string, _ history.Session) error { writes = append(writes, path); return nil }
 	t.Cleanup(func() { sessionSaver = previous })
 
-	saved := &savedSession{Model: "anthropic:claude-opus-5-5", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"n":1}`)}}}
+	saved := &history.Session{Model: "anthropic:claude-opus-5-5", Conversation: provider.Conversation{Provider: provider.Anthropic, Messages: []json.RawMessage{json.RawMessage(`{"n":1}`)}}}
 	cfg := &config{providers: map[string]provider.Provider{}}
 	restoreSavedConversation(cfg, saved)
 	if len(writes) != 0 || cfg.pendingSaved != saved {
@@ -411,7 +412,7 @@ func TestAKeylessStartBeginsANewConversationOnceThereIsAModel(t *testing.T) {
 	if err := switchModel(context.Background(), cfg, "anthropic:claude-sonnet-5-5"); err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.conversation.conversation.IsEmpty() || !slices.Equal(writes, []string{previousSessionPath, sessionPath, sessionPath}) {
+	if !cfg.conversation.conversation.IsEmpty() || !slices.Equal(writes, []string{history.PreviousSessionPath, history.SessionPath, history.SessionPath}) {
 		t.Fatalf("expected the saved conversation kept for /resume and a new one started, got writes %v, conversation %+v", writes, cfg.conversation)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/testutil"
 )
 
@@ -13,7 +14,7 @@ func outputTestHistory(t *testing.T) {
 	t.Helper()
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
-	for _, entry := range []historyEntry{
+	for _, entry := range []history.Entry{
 		{Type: "user", Content: "look around"},
 		{Type: "tool_call", ToolName: "run_bash", Arguments: `{"command":"seq 3"}`, ResponseID: "r1"},
 		{Type: "tool_call", ToolName: "read_file", Arguments: `{"path":"a.txt"}`, ResponseID: "r1"},
@@ -21,15 +22,15 @@ func outputTestHistory(t *testing.T) {
 		{Type: "tool_output", ToolName: "read_file", Content: "File contents for a.txt:\nhello ```fence```", ResponseID: "r1", Status: "ok"},
 		{Type: "assistant", Content: "All done.\nTwo lines.", ResponseID: "r2"},
 	} {
-		recordHistory(entry)
+		history.Record(entry)
 	}
 }
 
 func TestRecentToolRunsAndOutput(t *testing.T) {
 	outputTestHistory(t)
-	entries, _ := loadConversationHistoryEntries()
-	runs := recentToolRuns(entries)
-	if len(runs) != 2 || runs[0].call.ToolName != "read_file" || !strings.Contains(runs[1].output.Content, "1\n2\n3") {
+	entries, _ := history.Load()
+	runs := history.RecentToolRuns(entries)
+	if len(runs) != 2 || runs[0].Call.ToolName != "read_file" || !strings.Contains(runs[1].Output.Content, "1\n2\n3") {
 		t.Fatalf("unexpected runs %+v", runs)
 	}
 

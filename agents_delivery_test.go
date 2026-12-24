@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
@@ -34,11 +35,11 @@ func TestNoticesFollowMainThroughCompaction(t *testing.T) {
 	// Compaction carries the conversation on under a new id; the agent spawned before
 	// it still reports to it.
 	spawnFinished(t, fake, h, "before", "before report")
-	before := activeConversationID
+	before := history.ActiveConversationID
 	captureTerminal(t, func() {
 		applyCompactedConversation(cfg, provider.Conversation{Provider: provider.Anthropic}, "summary", "auto")
 	})
-	if activeConversationID == before {
+	if history.ActiveConversationID == before {
 		t.Fatal("compaction should rotate the conversation id")
 	}
 	var notices string
@@ -75,9 +76,9 @@ func TestAUserTurnIsNotReportedToMain(t *testing.T) {
 	testutil.WithColor(t, false)
 	runner := &echoRunner{}
 	_, h := uiTestHost(t, runner.run)
-	previous := activeConversationID
-	activeConversationID = "c-main"
-	t.Cleanup(func() { activeConversationID = previous })
+	previous := history.ActiveConversationID
+	history.ActiveConversationID = "c-main"
+	t.Cleanup(func() { history.ActiveConversationID = previous })
 	a := spawnTest(t, h, "helper", "task")
 	testutil.WaitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle && h.m.NoticeCount() == 1 })
 	var notices string
@@ -295,11 +296,11 @@ func TestSubagentErrorsHideEndpointPaths(t *testing.T) {
 	}}
 	cfg := seamConfig(t, fake)
 	t.Setenv("ANTHROPIC_BASE_URL", "https://proxy.example/t/SECRET-TOKEN")
-	sessionSaver = func(string, savedSession) error { return nil }
-	t.Cleanup(func() { sessionSaver = writeSessionFile })
-	previous := activeConversationID
-	activeConversationID = "c-main-test"
-	t.Cleanup(func() { activeConversationID = previous })
+	sessionSaver = func(string, history.Session) error { return nil }
+	t.Cleanup(func() { sessionSaver = history.WriteSession })
+	previous := history.ActiveConversationID
+	history.ActiveConversationID = "c-main-test"
+	t.Cleanup(func() { history.ActiveConversationID = previous })
 	cfg.interactive = true
 	h := newAgentHost(cfg, subagent.Config{}, true)
 	cfg.agents = h

@@ -13,19 +13,6 @@ import (
 	"github.com/azs06/goat/internal/tools"
 )
 
-func TestTruncateToWidth(t *testing.T) {
-	testutil.WithColor(t, true)
-	if got := style.TruncateToWidth("hello", 10); got != "hello" {
-		t.Errorf("short text changed: %q", got)
-	}
-	if got := style.TruncateToWidth("hello world", 6); got != "hello…" {
-		t.Errorf("got %q", got)
-	}
-	if got := style.TruncateToWidth("hello", 0); got != "" {
-		t.Errorf("zero width: %q", got)
-	}
-}
-
 func TestRenderBanner(t *testing.T) {
 	testutil.WithColor(t, false)
 	plain := renderBanner("openai:gpt-6", "medium", "~/code", "", 80)

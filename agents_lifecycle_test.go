@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
@@ -37,9 +37,12 @@ func TestSubagentHistoryWarningsStayOffTheTerminal(t *testing.T) {
 		"[[warn]]": {testutil.NewSSE("w1").Text("warned").Stop("end_turn", "")},
 	})
 	_, h := agentTestConfig(t, fake, subagent.Config{}, true)
-	previous := historyEntryAppender
-	historyEntryAppender = func(historyEntry) error { return errors.New("disk full") }
-	t.Cleanup(func() { historyEntryAppender = previous })
+	// A directory where the history file should be, so nothing can be saved.
+	history := testutil.StatePath(t, "history.jsonl")
+	os.Remove(history)
+	if err := os.MkdirAll(history, 0o700); err != nil {
+		t.Fatal(err)
+	}
 
 	var a *subagent.Agent
 	out := captureTerminal(t, func() {
@@ -55,7 +58,7 @@ func TestSubagentHistoryWarningsStayOffTheTerminal(t *testing.T) {
 	if strings.Contains(out, "failed to save history") {
 		t.Fatalf("a subagent's warning reached the terminal: %q", out)
 	}
-	if notices := ringNotices(a); len(notices) == 0 || !strings.Contains(notices[0], "failed to save history: disk full") {
+	if notices := ringNotices(a); len(notices) == 0 || !strings.Contains(notices[0], "failed to save history: ") {
 		t.Fatalf("expected the warning in a1's events, got %q", notices)
 	}
 }
@@ -70,7 +73,7 @@ func TestSubagentReadOutputWarningStaysOffTheTerminal(t *testing.T) {
 		},
 	})
 	_, h := agentTestConfig(t, fake, subagent.Config{}, true)
-	path, _, err := workspace.ResolveStatePath(conversationHistoryPath())
+	path, _, err := workspace.ResolveStatePath(history.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,23 +135,6 @@ func TestSubagentFirstTurnFailureKeepsItsModel(t *testing.T) {
 	}
 }
 
-// goat -c without a session file continues main's conversation, never a subagent's.
-func TestResumeFromHistorySkipsSubagentConversations(t *testing.T) {
-	chdirForTest(t, t.TempDir())
-	for _, e := range []historyEntry{
-		{Type: "user", Content: "hi", ConversationID: "c-main", Provider: provider.OpenAI},
-		{Type: "assistant", Content: "hello", ResponseID: "resp_main", ConversationID: "c-main", Provider: provider.OpenAI},
-		{Type: "user", Content: "task", ConversationID: "c-main-sub1", ParentID: "c-main", Provider: provider.OpenAI},
-		{Type: "assistant", Content: "done", ResponseID: "resp_sub", ConversationID: "c-main-sub1", ParentID: "c-main", Provider: provider.OpenAI},
-	} {
-		recordHistory(e)
-	}
-	response, conversation, err := latestResumableConversation()
-	if err != nil || response != "resp_main" || conversation != "c-main" {
-		t.Fatalf("got %q %q %v, want main's response", response, conversation, err)
-	}
-}
-
 // /agents stop all stops an idle agent whose messages wait for a slot, too; it does not
 // start once the running ones are stopped.
 func TestStopAllStopsAgentsWaitingForASlot(t *testing.T) {
@@ -203,7 +189,7 @@ func TestSendToAnEarlierConversationsAgentDeliversItsReport(t *testing.T) {
 	captureTerminal(t, func() { h.turnNotices() })
 
 	// /clear starts another conversation.
-	activeConversationID = "c-after-clear"
+	history.ActiveConversationID = "c-after-clear"
 	h.leaveLineage()
 	fake.mu.Lock()
 	fake.scripts["[[old]]"] = []string{testutil.NewSSE("o2").Text("second report").Stop("end_turn", "")}
@@ -220,7 +206,7 @@ func TestSendToAnEarlierConversationsAgentDeliversItsReport(t *testing.T) {
 	}
 
 	// Another switch drops the adoption: the next report is only shown.
-	activeConversationID = "c-later"
+	history.ActiveConversationID = "c-later"
 	h.leaveLineage()
 	if h.isAdopted("a1") {
 		t.Fatal("a conversation switch should end the adoption")
@@ -256,15 +242,15 @@ func TestRunCodeCallsFollowPlanModeTurnedOnMidScript(t *testing.T) {
 func TestResumeFromHistorySkipsSubagentsOfAnUnnamedConversation(t *testing.T) {
 	chdirForTest(t, t.TempDir())
 	child := turnOptions{subagent: true}
-	for _, e := range []historyEntry{
+	for _, e := range []history.Entry{
 		{Type: "user", Content: "hi", Provider: provider.OpenAI},
 		{Type: "assistant", Content: "hello", ResponseID: "resp_main", Provider: provider.OpenAI},
-		child.stamp(historyEntry{Type: "user", Content: "task", Provider: provider.OpenAI}),
-		child.stamp(historyEntry{Type: "assistant", Content: "done", ResponseID: "resp_sub", Provider: provider.OpenAI}),
+		child.stamp(history.Entry{Type: "user", Content: "task", Provider: provider.OpenAI}),
+		child.stamp(history.Entry{Type: "assistant", Content: "done", ResponseID: "resp_sub", Provider: provider.OpenAI}),
 	} {
-		recordHistory(e)
+		history.Record(e)
 	}
-	response, _, err := latestResumableConversation()
+	response, _, err := history.LatestResumable()
 	if err != nil || response != "resp_main" {
 		t.Fatalf("got %q %v, want main's response", response, err)
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/testutil"
 )
@@ -21,8 +22,8 @@ func TestShellEscapeRunsAndGoesWithTheNextMessage(t *testing.T) {
 	cfg := seamConfig(t, fake.Provider(true))
 	testutil.WithColor(t, false)
 	cfg.interactive = true
-	sessionSaver = func(string, savedSession) error { return nil }
-	t.Cleanup(func() { sessionSaver = writeSessionFile })
+	sessionSaver = func(string, history.Session) error { return nil }
+	t.Cleanup(func() { sessionSaver = history.WriteSession })
 
 	out := testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "!echo shell-said-hi; false"); err != nil {
@@ -55,9 +56,9 @@ func TestShellEscapeRunsAndGoesWithTheNextMessage(t *testing.T) {
 	}
 
 	// /output shows the run like a tool call.
-	entries, _ := loadConversationHistoryEntries()
-	runs := recentToolRuns(entries)
-	if len(runs) == 0 || runs[0].call.Status != "user" || !strings.Contains(runs[0].output.Content, "shell-said-hi") {
+	entries, _ := history.Load()
+	runs := history.RecentToolRuns(entries)
+	if len(runs) == 0 || runs[0].Call.Status != "user" || !strings.Contains(runs[0].Output.Content, "shell-said-hi") {
 		t.Fatalf("expected the run in history, got %+v", runs)
 	}
 }
@@ -86,8 +87,8 @@ func TestOneShotPromptIsNeverAShellCommand(t *testing.T) {
 	cfg := seamConfig(t, fake.Provider(true))
 	cfg.oneShot = true
 	cfg.approver.autoApprove.Store(true)
-	sessionSaver = func(string, savedSession) error { return nil }
-	t.Cleanup(func() { sessionSaver = writeSessionFile })
+	sessionSaver = func(string, history.Session) error { return nil }
+	t.Cleanup(func() { sessionSaver = history.WriteSession })
 	testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "!echo from-a-file"); err != nil {
 			t.Fatal(err)
@@ -136,8 +137,8 @@ func TestShellOutputIsNotSentTwiceAfterAStoppedReply(t *testing.T) {
 	cfg := seamConfig(t, fake.Provider(true))
 	testutil.WithColor(t, false)
 	cfg.interactive = true
-	sessionSaver = func(string, savedSession) error { return nil }
-	t.Cleanup(func() { sessionSaver = writeSessionFile })
+	sessionSaver = func(string, history.Session) error { return nil }
+	t.Cleanup(func() { sessionSaver = history.WriteSession })
 	testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "!echo marker-77"); err != nil {
 			t.Fatal(err)

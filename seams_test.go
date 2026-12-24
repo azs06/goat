@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/testutil"
@@ -34,8 +35,8 @@ func TestHandleInputRunsPromptsAndCommands(t *testing.T) {
 		testutil.NewSSE("msg_2").Text("Retried.").Stop("end_turn", ""),
 	)
 	cfg := seamConfig(t, fake.Provider(true))
-	sessionSaver = func(string, savedSession) error { return nil }
-	t.Cleanup(func() { sessionSaver = writeSessionFile })
+	sessionSaver = func(string, history.Session) error { return nil }
+	t.Cleanup(func() { sessionSaver = history.WriteSession })
 
 	out := testutil.CaptureStdout(t, func() {
 		if err := handleInput(cfg, "say hello"); err != nil {
@@ -63,7 +64,7 @@ func TestHandleInputRunsPromptsAndCommands(t *testing.T) {
 
 func TestSimpleCommands(t *testing.T) {
 	cfg := seamConfig(t, nil)
-	recordHistory(historyEntry{Type: "user", Content: "x"})
+	history.Record(history.Entry{Type: "user", Content: "x"})
 	out := testutil.CaptureStdout(t, func() {
 		for _, run := range []func() error{
 			func() error { return commandHelp(context.Background(), cfg, nil) },
@@ -102,9 +103,7 @@ func TestFooterParts(t *testing.T) {
 		t.Fatalf("expected no cache hit rate before a conversation, got %q", parts)
 	}
 	cfg.conversation.conversation.Messages = []json.RawMessage{json.RawMessage(`{}`)}
-	if err := appendHistoryEntry(historyEntry{Type: "assistant", ResponseID: "r1", PromptTokens: 200, CacheReadTokens: 150}); err != nil {
-		t.Fatal(err)
-	}
+	history.Record(history.Entry{Type: "assistant", ResponseID: "r1", PromptTokens: 200, CacheReadTokens: 150})
 	if parts := strings.Join(footerParts(cfg), " | "); !strings.HasSuffix(parts, "auto-approve on | 75% cached | ? for shortcuts") {
 		t.Fatalf("expected the cache hit rate after auto-approve, got %q", parts)
 	}
@@ -180,8 +179,8 @@ func TestRunPromptAsksTheApproverBeforeRunBash(t *testing.T) {
 		testutil.NewSSE("msg_2").Text("ok").Stop("end_turn", ""),
 	)
 	cfg := seamConfig(t, fake.Provider(true))
-	sessionSaver = func(string, savedSession) error { return nil }
-	t.Cleanup(func() { sessionSaver = writeSessionFile })
+	sessionSaver = func(string, history.Session) error { return nil }
+	t.Cleanup(func() { sessionSaver = history.WriteSession })
 
 	testutil.CaptureStdout(t, func() {
 		if err := runPrompt(context.Background(), cfg, "make a file"); err != nil {
@@ -199,8 +198,8 @@ func TestRunPromptAsksTheApproverBeforeRunBash(t *testing.T) {
 
 func TestModelAndEffortChangesRestateTheBannerRow(t *testing.T) {
 	cfg := seamConfig(t, testutil.NewFakeAnthropic(t).Provider(true))
-	sessionSaver = func(string, savedSession) error { return nil }
-	t.Cleanup(func() { sessionSaver = writeSessionFile })
+	sessionSaver = func(string, history.Session) error { return nil }
+	t.Cleanup(func() { sessionSaver = history.WriteSession })
 
 	testutil.WithColor(t, true)
 	out := style.StripANSI(testutil.CaptureStdout(t, func() {

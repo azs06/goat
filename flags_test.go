@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
 )
@@ -55,7 +56,7 @@ func TestOneShotLeavesTheSavedSessionAlone(t *testing.T) {
 	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("hello there").Stop("end_turn", ""))
 	saved := 0
 	previous := sessionSaver
-	sessionSaver = func(string, savedSession) error { saved++; return nil }
+	sessionSaver = func(string, history.Session) error { saved++; return nil }
 	t.Cleanup(func() { sessionSaver = previous })
 
 	existing := provider.Conversation{Provider: provider.Anthropic, Messages: nil, ResponseID: "keep-me"}

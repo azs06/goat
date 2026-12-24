@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/testutil"
@@ -187,7 +188,7 @@ func TestQueuedTextSteersTheNextToolRound(t *testing.T) {
 		t.Fatalf("expected the queued text, got %v", text)
 	}
 
-	entries, _ := loadConversationHistoryEntries()
+	entries, _ := history.Load()
 	found := false
 	for _, entry := range entries {
 		found = found || entry.Type == "user" && entry.Content == "also check the tests"

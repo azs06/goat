@@ -1,4 +1,4 @@
-package main
+package history
 
 import (
 	"os"
@@ -11,11 +11,10 @@ import (
 )
 
 func TestHistoryCacheReadsOnlyNewLines(t *testing.T) {
-	workDir := t.TempDir()
-	chdirForTest(t, workDir)
+	newWorkspace(t)
 
-	recordHistory(historyEntry{Type: "user", Content: "one"})
-	first, err := loadConversationHistoryEntries()
+	Record(Entry{Type: "user", Content: "one"})
+	first, err := Load()
 	if err != nil || len(first) != 1 {
 		t.Fatalf("got %d entries (%v)", len(first), err)
 	}
@@ -24,14 +23,14 @@ func TestHistoryCacheReadsOnlyNewLines(t *testing.T) {
 	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("expected a private history file, got %v", info.Mode().Perm())
 	}
-	recordHistory(historyEntry{Type: "assistant", Content: "two"})
-	second, _ := loadConversationHistoryEntries()
+	Record(Entry{Type: "assistant", Content: "two"})
+	second, _ := Load()
 	if len(second) != 2 || second[1].Content != "two" {
 		t.Fatalf("expected the appended entry, got %+v", second)
 	}
 	// Appending to the returned slice must not disturb the cache.
-	_ = append(second, historyEntry{Content: "caller's own"})
-	if again, _ := loadConversationHistoryEntries(); len(again) != 2 {
+	_ = append(second, Entry{Content: "caller's own"})
+	if again, _ := Load(); len(again) != 2 {
 		t.Fatalf("cache was modified: %+v", again)
 	}
 
@@ -39,26 +38,18 @@ func TestHistoryCacheReadsOnlyNewLines(t *testing.T) {
 	if err := os.Remove(testutil.StatePath(t, "history.jsonl")); err != nil {
 		t.Fatal(err)
 	}
-	recordHistory(historyEntry{Type: "user", Content: "fresh"})
-	fresh, _ := loadConversationHistoryEntries()
+	Record(Entry{Type: "user", Content: "fresh"})
+	fresh, _ := Load()
 	if len(fresh) != 1 || fresh[0].Content != "fresh" {
 		t.Fatalf("expected the new file's entries, got %+v", fresh)
 	}
 }
 
-// loadLatestConversationResponseID returns just the response ID half of
-// latestResumableConversation.
-func loadLatestConversationResponseID() (string, error) {
-	responseID, _, err := latestResumableConversation()
-	return responseID, err
-}
-
 func TestHistorySurvivesHugeAndCorruptEntries(t *testing.T) {
-	workDir := t.TempDir()
-	chdirForTest(t, workDir)
+	newWorkspace(t)
 
-	recordHistory(historyEntry{Type: "tool_output", ToolName: "run_bash", Content: strings.Repeat("x", 2<<20)})
-	recordHistory(historyEntry{Type: "assistant", Content: "done", ResponseID: "resp-1"})
+	Record(Entry{Type: "tool_output", ToolName: "run_bash", Content: strings.Repeat("x", 2<<20)})
+	Record(Entry{Type: "assistant", Content: "done", ResponseID: "resp-1"})
 
 	historyPath := filepath.Join(testutil.StatePath(t, ""), "history.jsonl")
 	file, err := os.OpenFile(historyPath, os.O_APPEND|os.O_WRONLY, 0644)
@@ -76,14 +67,14 @@ func TestHistorySurvivesHugeAndCorruptEntries(t *testing.T) {
 		t.Fatalf("expected huge content to be truncated before saving, history is %d bytes", info.Size())
 	}
 
-	entries, err := loadConversationHistoryEntries()
+	entries, err := Load()
 	if err != nil {
 		t.Fatalf("expected history to load, got %v", err)
 	}
 	if len(entries) != 2 {
 		t.Fatalf("expected 2 readable entries, got %d", len(entries))
 	}
-	responseID, err := loadLatestConversationResponseID()
+	responseID, _, err := LatestResumable()
 	if err != nil || responseID != "resp-1" {
 		t.Fatalf("expected resp-1, got %q (%v)", responseID, err)
 	}

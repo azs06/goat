@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/settings"
 )
 
@@ -20,13 +21,13 @@ func TestConfigFileModelIsADefaultNotAnOverride(t *testing.T) {
 	t.Setenv("GOAT_MODEL", "")
 	t.Setenv("GOAT_EFFORT", "")
 	settings.Startup.Model, settings.Startup.Effort = "anthropic:claude-sonnet-5-5", "high"
-	if model, source := startupModel(&savedSession{Model: "openai:gpt-6-luna"}, ""); model.String() != "openai:gpt-6-luna" || source != "saved session" {
+	if model, source := startupModel(&history.Session{Model: "openai:gpt-6-luna"}, ""); model.String() != "openai:gpt-6-luna" || source != "saved session" {
 		t.Fatalf("the saved session should win, got %s from %s", model, source)
 	}
 	if model, source := startupModel(nil, ""); model.String() != "anthropic:claude-sonnet-5-5" || source != "config.json" {
 		t.Fatalf("got %s from %s", model, source)
 	}
-	if effort := startupEffort(&savedSession{Effort: "low"}, ""); effort != "low" {
+	if effort := startupEffort(&history.Session{Effort: "low"}, ""); effort != "low" {
 		t.Fatalf("got %s", effort)
 	}
 	if effort := startupEffort(nil, ""); effort != "high" {

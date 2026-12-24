@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/testutil"
@@ -225,8 +226,8 @@ func TestVerifyCommandSetsShowsAndRemoves(t *testing.T) {
 func TestVerifyRunsTheRealCommandAfterAChange(t *testing.T) {
 	_, workDir := verifySettingsTest(t)
 	settings.SetVerifyCommand(workDir, `grep -q fixed out.txt`)
-	sessionSaver = func(string, savedSession) error { return nil }
-	t.Cleanup(func() { sessionSaver = writeSessionFile })
+	sessionSaver = func(string, history.Session) error { return nil }
+	t.Cleanup(func() { sessionSaver = history.WriteSession })
 	fake := &testutil.FakeProvider{ProviderName: provider.Anthropic, Responses: []*provider.Response{
 		{ID: "w1", Stop: provider.StopToolUse, ToolCalls: []provider.ToolCall{{ID: "c1", Name: "write_file", Arguments: `{"path": "out.txt", "content": "broken"}`}}},
 		{ID: "d1", Stop: provider.StopEndTurn, Text: "Done."},
@@ -249,9 +250,9 @@ func TestVerifyRunsTheRealCommandAfterAChange(t *testing.T) {
 	}
 
 	// Both runs are recorded, so /output shows them.
-	entries, _ := loadConversationHistoryEntries()
-	runs := recentToolRuns(entries)
-	if len(runs) != 4 || runs[0].call.ToolName != verifyToolName || runs[0].output.Status != "ok" || runs[2].call.ToolName != verifyToolName || runs[2].output.Status != "error" {
+	entries, _ := history.Load()
+	runs := history.RecentToolRuns(entries)
+	if len(runs) != 4 || runs[0].Call.ToolName != verifyToolName || runs[0].Output.Status != "ok" || runs[2].Call.ToolName != verifyToolName || runs[2].Output.Status != "error" {
 		t.Fatalf("expected the verify runs in history, got %+v", runs)
 	}
 
@@ -259,7 +260,7 @@ func TestVerifyRunsTheRealCommandAfterAChange(t *testing.T) {
 	cfg.planMode = true
 	fake.Responses = testutil.WriteAndEnd("plan")
 	captureActivity(t, func() { runPrompt(context.Background(), cfg, "plan it") })
-	if after := recentToolRuns(mustHistory(t)); after[0].call.ToolName == verifyToolName {
+	if after := history.RecentToolRuns(mustHistory(t)); after[0].Call.ToolName == verifyToolName {
 		t.Fatalf("expected no verify run in plan mode, got %+v", after[0])
 	}
 }
@@ -276,9 +277,9 @@ func captureActivity(t *testing.T, fn func()) string {
 	})
 }
 
-func mustHistory(t *testing.T) []historyEntry {
+func mustHistory(t *testing.T) []history.Entry {
 	t.Helper()
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		t.Fatal(err)
 	}

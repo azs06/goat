@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/images"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/textfmt"
@@ -37,41 +38,7 @@ const (
 	charsPerTokenEstimate = 4
 )
 
-// historyEntriesSinceLastReset returns the active conversation's entries.
-func historyEntriesSinceLastReset(entries []historyEntry) []historyEntry {
-	if activeConversationID != "" {
-		var own []historyEntry
-		for _, entry := range entries {
-			if entry.ConversationID == activeConversationID {
-				own = append(own, entry)
-			}
-		}
-		return own
-	}
-
-	// A conversation without an ID owns the unstamped entries since the last unstamped
-	// reset; entries of conversations that have IDs are never mixed in.
-	var unstamped []historyEntry
-	for _, entry := range entries {
-		if entry.ConversationID == "" {
-			unstamped = append(unstamped, entry)
-		}
-	}
-	entries = unstamped
-
-	lastReset := -1
-	for i, entry := range entries {
-		if entry.Type == "reset" {
-			lastReset = i
-		}
-	}
-	if lastReset == -1 {
-		return entries
-	}
-	return entries[lastReset+1:]
-}
-
-func historyEntryCompactionText(entry historyEntry) string {
+func historyEntryCompactionText(entry history.Entry) string {
 	text := historyEntryCompactionBody(entry)
 	if entry.Images > 0 && text != "" {
 		// The summary is text; it can only say that images were there.
@@ -80,7 +47,7 @@ func historyEntryCompactionText(entry historyEntry) string {
 	return text
 }
 
-func historyEntryCompactionBody(entry historyEntry) string {
+func historyEntryCompactionBody(entry history.Entry) string {
 	switch entry.Type {
 	case "user":
 		return fmt.Sprintf("User: %s", strings.TrimSpace(entry.Content))
@@ -106,8 +73,8 @@ func historyEntryCompactionBody(entry historyEntry) string {
 	}
 }
 
-func buildCompactionSource(entries []historyEntry) string {
-	entries = historyEntriesSinceLastReset(entries)
+func buildCompactionSource(entries []history.Entry) string {
+	entries = history.ActiveEntries(entries)
 	if len(entries) > maxCompactionHistoryItems {
 		entries = entries[len(entries)-maxCompactionHistoryItems:]
 	}
@@ -132,7 +99,7 @@ func buildCompactionSource(entries []historyEntry) string {
 func applyCompactedConversation(cfg *config, next provider.Conversation, summary, mode string) {
 	recordCompactionSummary(cfg, summary, mode)
 	// The conversation goes on under a new id; its agents still report to it.
-	defer cfg.agents.carryLineage(activeConversationID)
+	defer cfg.agents.carryLineage(history.ActiveConversationID)
 	cfg.agents.forgetDelivered()
 	// Steered messages and agents' reports a failed request carried still owe the model;
 	// the reports are already marked delivered, so they would not come again.
@@ -148,19 +115,19 @@ func applyCompactedConversation(cfg *config, next provider.Conversation, summary
 // recordCompactionSummary logs the summary under the conversation it summarizes, before
 // the switch, so the new conversation does not count it twice.
 func recordCompactionSummary(cfg *config, summary, mode string) {
-	recordHistory(historyEntry{Type: "compact", Content: summary, Status: mode, Provider: cfg.model.Provider})
+	history.Record(history.Entry{Type: "compact", Content: summary, Status: mode, Provider: cfg.model.Provider})
 }
 
 // recordCompactionSeed logs the start of the new conversation: a reset, then the seed
 // exchange it begins with.
 func recordCompactionSeed(cfg *config, next provider.Conversation, summary string) {
 	providerName := cfg.model.Provider
-	recordHistory(historyEntry{Type: "reset", Provider: providerName})
-	recordHistory(historyEntry{Type: "user", Content: provider.SeedPrompt(summary), Provider: providerName})
-	recordHistory(historyEntry{Type: "assistant", Content: "Context loaded from compacted session summary.", ResponseID: next.ResponseID, Provider: providerName})
+	history.Record(history.Entry{Type: "reset", Provider: providerName})
+	history.Record(history.Entry{Type: "user", Content: provider.SeedPrompt(summary), Provider: providerName})
+	history.Record(history.Entry{Type: "assistant", Content: "Context loaded from compacted session summary.", ResponseID: next.ResponseID, Provider: providerName})
 }
 
-func currentConversationCharCount(entries []historyEntry) int {
+func currentConversationCharCount(entries []history.Entry) int {
 	charCount := 0
 	for _, entry := range entries {
 		charCount += len([]rune(historyEntryCompactionText(entry)))
@@ -173,8 +140,8 @@ func currentConversationCharCount(entries []historyEntry) int {
 // estimateConversationTokens starts from the latest token usage the API reported and
 // adds a character-based estimate for everything recorded after it, such as tool
 // output from a turn that failed or was interrupted before another response arrived.
-func estimateConversationTokens(entries []historyEntry) int64 {
-	entries = historyEntriesSinceLastReset(entries)
+func estimateConversationTokens(entries []history.Entry) int64 {
+	entries = history.ActiveEntries(entries)
 
 	latestUsage := -1
 	for i := len(entries) - 1; i >= 0; i-- {
@@ -196,7 +163,7 @@ func estimateConversationTokens(entries []historyEntry) int64 {
 		first--
 	}
 
-	var unreported []historyEntry
+	var unreported []history.Entry
 	for _, entry := range entries[first:] {
 		if entry.ContextTokens > 0 && entry.ResponseID == usage.ResponseID {
 			continue
@@ -206,7 +173,7 @@ func estimateConversationTokens(entries []historyEntry) int64 {
 	return usage.ContextTokens + int64(currentConversationCharCount(unreported))/charsPerTokenEstimate
 }
 
-func shouldAutoCompactConversation(entries []historyEntry, tokenThreshold int64) (bool, string) {
+func shouldAutoCompactConversation(entries []history.Entry, tokenThreshold int64) (bool, string) {
 	if tokenThreshold <= 0 {
 		tokenThreshold = defaultAutoCompactTokens
 	}
@@ -282,7 +249,7 @@ func maybeAutoCompactConversation(ctx context.Context, cfg *config, focus, pendi
 	if cfg.staleConversation {
 		reason = "goat's prompt or tools changed since this conversation was saved"
 	} else {
-		entries, err := loadConversationHistoryEntries()
+		entries, err := history.Load()
 		if err != nil {
 			return false, err
 		}
@@ -315,7 +282,7 @@ func maybeAutoCompactConversation(ctx context.Context, cfg *config, focus, pendi
 // compactConversation summarizes the local history with p and starts a new
 // conversation from the summary. focus, when set, tells the summary what to keep.
 func compactConversation(ctx context.Context, p provider.Provider, model, focus string) (provider.Conversation, string, error) {
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		return provider.Conversation{}, "", err
 	}

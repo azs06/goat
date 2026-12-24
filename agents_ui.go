@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
@@ -358,7 +359,7 @@ func (h *agentHost) logText(id string) (string, error) {
 		_, err := h.m.Get(id)
 		return "", err
 	}
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		return "", err
 	}
@@ -382,7 +383,7 @@ func (h *agentHost) logText(id string) (string, error) {
 }
 
 // renderAgentLogEntry draws one history entry of an agent's transcript.
-func renderAgentLogEntry(entry historyEntry) string {
+func renderAgentLogEntry(entry history.Entry) string {
 	call := provider.ToolCall{Name: entry.ToolName, Arguments: entry.Arguments}
 	switch entry.Type {
 	case "user":

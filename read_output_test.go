@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
@@ -77,45 +78,13 @@ func TestReadOutputPartsAreNeverShortenedAgain(t *testing.T) {
 	}
 }
 
-func TestToolOutputsAreNumberedFromTheStartOfTheHistory(t *testing.T) {
-	chdirForTest(t, t.TempDir())
-	previous := activeConversationID
-	t.Cleanup(func() { activeConversationID = previous })
-	activeConversationID = "c-first"
-	if _, ok := latestToolOutputNumber(warnf); ok {
-		t.Fatal("expected no outputs in a new workspace")
-	}
-	for i, content := range []string{"first", "second"} {
-		recordHistory(historyEntry{Type: "tool_call", ToolName: "read_file", Arguments: `{"path":"a.txt"}`, ResponseID: fmt.Sprint("r", i)})
-		recordHistory(historyEntry{Type: "tool_output", ToolName: "read_file", Content: content, ResponseID: fmt.Sprint("r", i), Status: "ok"})
-	}
-	if n, ok := latestToolOutputNumber(warnf); !ok || n != 2 {
-		t.Fatalf("got %d, %v", n, ok)
-	}
-	// A new conversation, as compaction starts, goes on from the same numbers.
-	activeConversationID = "c-second"
-	recordHistory(historyEntry{Type: "tool_call", ToolName: "read_file", Arguments: `{"path":"b.txt"}`, ResponseID: "r0"})
-	recordHistory(historyEntry{Type: "tool_output", ToolName: "read_file", Content: "third", ResponseID: "r0", Status: "ok"})
-	if n, ok := latestToolOutputNumber(warnf); !ok || n != 3 {
-		t.Fatalf("got %d, %v", n, ok)
-	}
-	for n, want := range map[int]string{1: "first", 2: "second", 3: "third"} {
-		if _, content, err := toolOutputs(warnf)(n); err != nil || content != want {
-			t.Errorf("output %d: got %q %v, want %q", n, content, err, want)
-		}
-	}
-	if _, _, err := toolOutputs(warnf)(4); err == nil || !strings.Contains(err.Error(), "there is no output 4; the latest is 3") {
-		t.Fatalf("got %v", err)
-	}
-}
-
 // A shortened result carried into a conversation compacted partway through the turn
 // keeps a number read_output can still find.
 func TestReadOutputWorksAfterMidTurnCompaction(t *testing.T) {
 	chdirForTest(t, t.TempDir())
-	previous := activeConversationID
-	t.Cleanup(func() { activeConversationID = previous })
-	activeConversationID = "c-before"
+	previous := history.ActiveConversationID
+	t.Cleanup(func() { history.ActiveConversationID = previous })
+	history.ActiveConversationID = "c-before"
 
 	bashArgs, _ := json.Marshal(map[string]string{"command": "i=1; while [ $i -le 260 ]; do printf 'line-%03d\\n' \"$i\"; i=$((i+1)); done"})
 	call := func(id, name, args string) responses.ResponseOutputItemUnion {
@@ -152,8 +121,8 @@ func TestReadOutputWorksAfterMidTurnCompaction(t *testing.T) {
 				return provider.Conversation{}, false
 			}
 			compacted = true
-			activeConversationID = "c-after"
-			recordHistory(historyEntry{Type: "reset"})
+			history.ActiveConversationID = "c-after"
+			history.Record(history.Entry{Type: "reset"})
 			return provider.Conversation{Provider: provider.OpenAI}, true
 		},
 	}

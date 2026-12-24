@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
@@ -131,7 +132,7 @@ func TestRunCodeRoundTrip(t *testing.T) {
 		t.Error("plain output must not contain escape codes")
 	}
 
-	entries, _ := loadConversationHistoryEntries()
+	entries, _ := history.Load()
 	var recorded []string
 	for _, entry := range entries {
 		if entry.Type == "tool_call" || entry.Type == "tool_output" {

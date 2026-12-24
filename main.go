@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
@@ -68,7 +69,7 @@ type config struct {
 	codeMode bool
 	// pendingSaved is the saved session goat started without a model to continue it
 	// on. It is left on disk untouched, and restored once /login or /model picks a model.
-	pendingSaved *savedSession
+	pendingSaved *history.Session
 	// continueSaved, set by -c, makes goat continue the saved conversation. Otherwise
 	// each start begins a new one and keeps the saved one for /resume, so an old
 	// conversation is not sent again, and paid for again, with every request.
@@ -159,7 +160,7 @@ func (c *config) currentProvider() (provider.Provider, error) {
 // startupModel picks the first usable model in order: the --model flag, GOAT_MODEL, the
 // saved session, OPENAI_MODEL, then a default for whichever provider has credentials.
 // Candidates whose provider has no API key are skipped.
-func startupModel(saved *savedSession, flag string) (provider.Model, string) {
+func startupModel(saved *history.Session, flag string) (provider.Model, string) {
 	type candidate struct{ source, raw string }
 	var candidates []candidate
 	if raw := strings.TrimSpace(flag); raw != "" {
@@ -207,7 +208,7 @@ func startupModel(saved *savedSession, flag string) (provider.Model, string) {
 
 // startupEffort picks the effort in order: the --effort flag, GOAT_EFFORT, the saved
 // session, OPENAI_REASONING_EFFORT, then the default.
-func startupEffort(saved *savedSession, flag string) provider.Effort {
+func startupEffort(saved *history.Session, flag string) provider.Effort {
 	candidates := []struct{ source, value string }{{"--effort", flag}, {"GOAT_EFFORT", os.Getenv("GOAT_EFFORT")}}
 	if saved != nil {
 		candidates = append(candidates, struct{ source, value string }{"saved session", saved.Effort})
@@ -232,7 +233,7 @@ func startupEffort(saved *savedSession, flag string) provider.Effort {
 // loadConfig builds the startup configuration from the saved session, the environment
 // and the --model and --effort flags in opts.
 func loadConfig(opts cliOptions) *config {
-	saved, err := loadSessionFile(sessionPath)
+	saved, err := history.LoadSession(history.SessionPath)
 	if err != nil {
 		warnf("failed to load the saved session: %v", err)
 	}
@@ -247,7 +248,7 @@ func loadConfig(opts cliOptions) *config {
 	cfg := &config{model: model, reasoningEffort: startupEffort(saved, opts.effort), autoCompactTokens: autoCompactTokens, planMode: opts.plan, codeMode: opts.codeMode || settings.EnvFlag("GOAT_CODEMODE"), continueSaved: opts.continueSession}
 	if opts.print && !opts.continueSession {
 		// runOneShot gives the run a conversation of its own; the saved one is left as it is.
-		activeConversationID = newConversationID()
+		history.ActiveConversationID = history.NewConversationID()
 		return cfg
 	}
 	restoreSavedConversation(cfg, saved)
@@ -262,10 +263,10 @@ func loadConfig(opts cliOptions) *config {
 // conversation starts with the saved one kept for /resume. Without a session file it
 // falls back to the response ID in the history log, which is how OpenAI conversations
 // were resumed before.
-func restoreSavedConversation(cfg *config, saved *savedSession) {
+func restoreSavedConversation(cfg *config, saved *history.Session) {
 	if saved != nil && cfg.model.IsZero() {
 		// Without a key there is no model yet; the session files wait for one.
-		activeConversationID = newConversationID()
+		history.ActiveConversationID = history.NewConversationID()
 		cfg.pendingSaved = saved
 		return
 	}
@@ -276,24 +277,24 @@ func restoreSavedConversation(cfg *config, saved *savedSession) {
 
 	if saved == nil {
 		if cfg.model.Provider == provider.OpenAI {
-			if responseID, conversationID, err := latestResumableConversation(); err != nil {
+			if responseID, conversationID, err := history.LatestResumable(); err != nil {
 				warnf("failed to load saved conversation context: %v", err)
 			} else if responseID != "" {
 				// Continue the last OpenAI conversation in the history log, under the
 				// history scope it was recorded in (none, from before sessions existed).
-				activeConversationID = conversationID
+				history.ActiveConversationID = conversationID
 				cfg.conversation.conversation = provider.Conversation{Provider: provider.OpenAI, ResponseID: responseID}
 				return
 			}
 		}
-		activeConversationID = newConversationID()
+		history.ActiveConversationID = history.NewConversationID()
 		return
 	}
 
 	if saved.Conversation.IsEmpty() && len(saved.PendingToolResults) == 0 {
 		// A start that sent nothing leaves an empty session behind; -c means the last
 		// conversation that had something in it.
-		if previous, _ := loadSessionFile(previousSessionPath); previous != nil && !previous.Conversation.IsEmpty() && previous.Conversation.Fits(cfg.model) {
+		if previous, _ := history.LoadSession(history.PreviousSessionPath); previous != nil && !previous.Conversation.IsEmpty() && previous.Conversation.Fits(cfg.model) {
 			adoptSavedConversation(cfg, previous)
 			saveSession(cfg)
 			return
@@ -307,8 +308,8 @@ func restoreSavedConversation(cfg *config, saved *savedSession) {
 	// The saved conversation belongs to another provider, or to another of opencode-go's
 	// APIs. If the previous one fits, swap the two; otherwise start fresh and keep the
 	// saved one for /resume.
-	previous, _ := loadSessionFile(previousSessionPath)
-	if err := sessionSaver(previousSessionPath, *saved); err != nil {
+	previous, _ := history.LoadSession(history.PreviousSessionPath)
+	if err := sessionSaver(history.PreviousSessionPath, *saved); err != nil {
 		warnf("failed to keep the saved conversation: %v", err)
 		return
 	}
@@ -330,21 +331,21 @@ func restoreSavedConversation(cfg *config, saved *savedSession) {
 // startNewConversation begins a new conversation at startup. A saved conversation
 // with anything in it moves to session.prev.json, where /resume finds it; an empty one
 // is not worth keeping and would push out the conversation before it.
-func startNewConversation(cfg *config, saved *savedSession) {
+func startNewConversation(cfg *config, saved *history.Session) {
 	if saved == nil || (saved.Conversation.IsEmpty() && len(saved.PendingToolResults) == 0) {
-		activeConversationID = newConversationID()
+		history.ActiveConversationID = history.NewConversationID()
 		return
 	}
-	if err := sessionSaver(previousSessionPath, *saved); err != nil {
+	if err := sessionSaver(history.PreviousSessionPath, *saved); err != nil {
 		// session.json is then the only copy; this run leaves it be, and -c continues it.
 		warnf("failed to keep the saved conversation for /resume: %v; this run will not be saved, and goat -c continues the saved one", err)
-		activeConversationID = newConversationID()
+		history.ActiveConversationID = history.NewConversationID()
 		cfg.ephemeral = true
 		return
 	}
 	cfg.keptPrevious = true
 	startConversation(cfg, conversationState{})
-	recordHistory(historyEntry{Type: "reset", Provider: cfg.model.Provider})
+	history.Record(history.Entry{Type: "reset", Provider: cfg.model.Provider})
 }
 
 func parseAutoCompactTokens(raw string) (int64, error) {
@@ -512,7 +513,7 @@ func runPromptWithImages(ctx context.Context, cfg *config, prompt string, userIm
 			}
 			if justCompacted {
 				justCompacted = false
-				if entries, err := loadConversationHistoryEntries(); err == nil {
+				if entries, err := history.Load(); err == nil {
 					threshold, _ := autoCompactThreshold(cfg)
 					if over, _ := shouldAutoCompactConversation(entries, threshold); over {
 						midTurnCompaction = false
@@ -653,7 +654,7 @@ func handleInput(cfg *config, text string) error {
 	// On an interactive color terminal, what is typed while the work runs is queued.
 	queueing := cfg.interactive && style.Enabled()
 	started := time.Now()
-	before, _ := loadConversationHistoryEntries()
+	before, _ := history.Load()
 	err := runWithInputGuard(queueing, func() error {
 		if queueing {
 			fmt.Print(bracketedPasteOn)
@@ -676,7 +677,7 @@ func handleInput(cfg *config, text string) error {
 	if cmd == nil && !isShell && err == nil && style.Enabled() {
 		if elapsed := time.Since(started); elapsed >= time.Second {
 			stopSpinner()
-			cost, cache := turnUsageText(before)
+			cost, cache := history.TurnUsageText(before)
 			fmt.Fprintln(activityOut, "\n"+renderWorked(elapsed, cost, cache))
 		}
 	}
@@ -771,9 +772,9 @@ func footerParts(cfg *config) []string {
 	}
 	var cache string
 	if !cfg.conversation.conversation.IsEmpty() {
-		if entries, err := loadConversationHistoryEntries(); err == nil {
+		if entries, err := history.Load(); err == nil {
 			parts = append(parts, "~"+textfmt.TokenCount(estimateConversationTokens(entries))+" ctx")
-			cache = conversationCacheUsage(entries).cacheHitText()
+			cache = history.ConversationCacheUsage(entries).HitText()
 		}
 	}
 	if cfg.approver != nil && cfg.approver.autoApprove.Load() {
@@ -923,7 +924,7 @@ func main() {
 	}
 
 	provider.Warnf = warnf
-	historyWarnf = warnf
+	history.Warnf = warnf
 	workspace.Warnf = workspaceWarnf
 	terminal.Warnf = warnf
 	applyTheme()

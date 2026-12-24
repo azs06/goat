@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/skills"
@@ -154,7 +155,7 @@ func commandClear(ctx context.Context, c *config, args []string) error {
 	// The reports marked delivered went to the conversation left behind, or were held
 	// in agentNotices just dropped: a wait from here gives them again.
 	c.agents.forgetDelivered()
-	recordHistory(historyEntry{Type: "reset", Provider: c.model.Provider})
+	history.Record(history.Entry{Type: "reset", Provider: c.model.Provider})
 	fmt.Println(formatSuccess("Started a new conversation. /resume brings the previous one back."))
 	// A new conversation starts under a fresh banner with the current model and effort.
 	if style.Enabled() {
@@ -171,7 +172,7 @@ func commandResume(ctx context.Context, c *config, args []string) error {
 		// conversation, while the one resumed here is never saved.
 		return fmt.Errorf("/resume is not available in a run that is not saved; start goat with -c, or without -p")
 	}
-	previous, err := loadSessionFile(previousSessionPath)
+	previous, err := history.LoadSession(history.PreviousSessionPath)
 	if err != nil {
 		return err
 	}
@@ -193,7 +194,7 @@ func commandResume(ctx context.Context, c *config, args []string) error {
 		return fmt.Errorf("the previous conversation used %s: %w", model, err)
 	}
 
-	if err := sessionSaver(previousSessionPath, sessionFromConfig(c)); err != nil {
+	if err := sessionSaver(history.PreviousSessionPath, sessionFromConfig(c)); err != nil {
 		return err
 	}
 	c.model = model
@@ -262,7 +263,7 @@ func commandCompact(ctx context.Context, c *config, args []string) error {
 }
 
 func commandHistory(ctx context.Context, c *config, args []string) error {
-	resolvedPath, relPath, err := workspace.ResolveStatePath(conversationHistoryPath())
+	resolvedPath, relPath, err := workspace.ResolveStatePath(history.Path)
 	if err != nil {
 		return err
 	}
@@ -446,20 +447,20 @@ func commandStatus(ctx context.Context, c *config, args []string) error {
 		conversation += fmt.Sprintf(", %d tool result(s) waiting to be sent", pending)
 	}
 	rows = append(rows, [2]string{"Session:", conversation})
-	if entries, err := loadConversationHistoryEntries(); err == nil {
+	if entries, err := history.Load(); err == nil {
 		threshold, why := autoCompactThreshold(c)
 		rows = append(rows, [2]string{"Context:", fmt.Sprintf("about %d tokens; auto-compacts at %d (%s)", estimateConversationTokens(entries), threshold, why)})
-		if cost, responses, known := usageCost(historyEntriesSinceLastReset(entries)); responses > 0 {
-			text := formatCost(cost) + " for this conversation"
+		if cost, responses, known := history.UsageCost(history.ActiveEntries(entries)); responses > 0 {
+			text := history.FormatCost(cost) + " for this conversation"
 			if !known {
 				text += style.Muted.Render(" (some responses came from models without a price; see prices.json in the readme)")
 			}
 			rows = append(rows, [2]string{"Cost:", text})
 		}
-		if usage := conversationCacheUsage(entries); usage.responses > 0 {
-			cache := fmt.Sprintf("%d%% of %d input tokens read from cache over %d response(s)", usage.hitPercent(), usage.promptTokens, usage.responses)
-			if usage.written > 0 {
-				cache += fmt.Sprintf("; %d written", usage.written)
+		if usage := history.ConversationCacheUsage(entries); usage.Responses > 0 {
+			cache := fmt.Sprintf("%d%% of %d input tokens read from cache over %d response(s)", usage.HitPercent(), usage.PromptTokens, usage.Responses)
+			if usage.Written > 0 {
+				cache += fmt.Sprintf("; %d written", usage.Written)
 			}
 			rows = append(rows, [2]string{"Cache:", cache})
 		}
@@ -622,7 +623,7 @@ func carryOverToModel(c *config, target provider.Model, next provider.Conversati
 	archiveSession(c)
 	c.model = target
 	// The conversation goes on under a new id; its agents still report to it.
-	previousConversation := activeConversationID
+	previousConversation := history.ActiveConversationID
 	// Text a failed request carried goes on with the conversation, as through a compaction.
 	startConversation(c, conversationState{conversation: next, pendingText: c.conversation.pendingText})
 	c.agents.carryLineage(previousConversation)

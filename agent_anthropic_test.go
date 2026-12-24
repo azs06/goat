@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -12,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go"
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
@@ -99,7 +98,7 @@ func TestAnthropicToolRoundTripKeepsHistoryAppendOnly(t *testing.T) {
 		t.Fatalf("expected a four-message anthropic conversation, got %+v", conv)
 	}
 
-	entries, _ := loadConversationHistoryEntries()
+	entries, _ := history.Load()
 	last := entries[len(entries)-1]
 	if last.Type != "assistant" || last.ResponseID != "msg_2" || last.ContextTokens != 180 || last.Provider != provider.Anthropic {
 		t.Fatalf("expected the assistant entry with usage, got %+v", last)
@@ -108,7 +107,7 @@ func TestAnthropicToolRoundTripKeepsHistoryAppendOnly(t *testing.T) {
 		t.Errorf("expected the cache usage recorded, got %+v", last)
 	}
 	// The first response's usage is on its tool call entry; it counts once.
-	if usage := conversationCacheUsage(entries); usage.responses != 2 || usage.promptTokens != 260 || usage.read != 40 || usage.written != 20 {
+	if usage := history.ConversationCacheUsage(entries); usage.Responses != 2 || usage.PromptTokens != 260 || usage.Read != 40 || usage.Written != 20 {
 		t.Errorf("expected the cache usage of two responses, got %+v", usage)
 	}
 }
@@ -164,23 +163,6 @@ func TestAnthropicCustomBaseURLMarksOnlyTheNewestMessageForCaching(t *testing.T)
 		if strings.Contains(string(raw), "cache_control") {
 			t.Errorf("expected the stored transcript to carry no breakpoints, message %d: %s", i, raw)
 		}
-	}
-}
-
-func TestAnthropicOneOffCallsAreNotCached(t *testing.T) {
-	workDir := t.TempDir()
-	chdirForTest(t, workDir)
-
-	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("summary").Stop("end_turn", ""))
-	if _, err := fake.Provider(true).Complete(context.Background(), "claude-opus-5-5", "Summarize.", "history"); err != nil {
-		t.Fatalf("Complete: %v", err)
-	}
-	body := fake.Request(0).Body
-	if _, ok := body["cache_control"]; ok {
-		t.Error("expected no automatic caching on a one-off call")
-	}
-	if system := body["system"].([]any)[0].(map[string]any); system["cache_control"] != nil {
-		t.Errorf("expected no breakpoint on a one-off system prompt, got %v", system)
 	}
 }
 
@@ -381,8 +363,8 @@ func TestAnthropicCompactionSeedsATranscript(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	recordHistory(historyEntry{Type: "user", Content: "Please fix the parser."})
-	recordHistory(historyEntry{Type: "assistant", Content: "Working on it.", ResponseID: "msg_old", Provider: provider.Anthropic})
+	history.Record(history.Entry{Type: "user", Content: "Please fix the parser."})
+	history.Record(history.Entry{Type: "assistant", Content: "Working on it.", ResponseID: "msg_old", Provider: provider.Anthropic})
 
 	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_sum").Thinking("sig").Text("Goal: fix the parser.").Stop("end_turn", ""))
 	cfg := &config{
@@ -404,24 +386,6 @@ func TestAnthropicCompactionSeedsATranscript(t *testing.T) {
 	messages := cfg.conversation.conversation.Messages
 	if len(messages) != 2 || !strings.Contains(string(messages[0]), "Goal: fix the parser.") || !strings.Contains(string(messages[1]), "Context loaded.") {
 		t.Fatalf("expected a seeded two-message transcript, got %d messages", len(messages))
-	}
-}
-
-func TestAnthropicThinkingBindingErrorIsRecognised(t *testing.T) {
-	workDir := t.TempDir()
-	chdirForTest(t, workDir)
-
-	fake := testutil.NewFakeAnthropic(t)
-	fake.Reject = func(body map[string]any) (int, string, bool) {
-		return http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: thinking block is bound to a different conversation"}}`, true
-	}
-	_, _, err := fake.Provider(true).Send(context.Background(), provider.Request{Model: "claude-opus-5-5", UserText: "hi"}, nil)
-	if !provider.IsThinkingBindingError(err) {
-		t.Fatalf("expected a thinking binding error, got %v", err)
-	}
-	var apiErr *anthropic.Error
-	if !errors.As(err, &apiErr) {
-		t.Fatalf("expected an API error, got %T", err)
 	}
 }
 

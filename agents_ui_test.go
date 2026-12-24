@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/style"
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
@@ -345,14 +346,14 @@ func TestAgentsLogReadsHistoryEvenAfterDismissal(t *testing.T) {
 	cfg, h := uiTestHost(t, runner.run)
 	a := spawnTest(t, h, "reader", "go")
 	testutil.WaitFor(t, "a1 idle", func() bool { return a.State() == subagent.Idle })
-	for _, e := range []historyEntry{
+	for _, e := range []history.Entry{
 		{Type: "user", Content: "[[x]] read a.txt", ConversationID: a.ConvID},
 		{Type: "tool_call", ToolName: "read_file", Arguments: `{"path":"a.txt"}`, ConversationID: a.ConvID},
 		{Type: "tool_output", ToolName: "read_file", Content: "A\x1b[2J", Status: "ok", ConversationID: a.ConvID},
 		{Type: "assistant", Content: "a.txt says A", ConversationID: a.ConvID},
 		{Type: "assistant", Content: "main's own reply", ConversationID: "c-main"},
 	} {
-		recordHistory(e)
+		history.Record(e)
 	}
 	h.m.TakeNotices("")
 	if err := h.m.Dismiss("a1"); err != nil {

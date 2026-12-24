@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/openai/openai-go/v3/packages/ssestream"
@@ -23,9 +24,9 @@ import (
 func chdirForTest(t *testing.T, dir string) {
 	t.Helper()
 	testutil.Chdir(t, dir)
-	previous := activeConversationID
-	activeConversationID = ""
-	t.Cleanup(func() { activeConversationID = previous })
+	previous := history.ActiveConversationID
+	history.ActiveConversationID = ""
+	t.Cleanup(func() { history.ActiveConversationID = previous })
 }
 
 func TestSendPromptStreamContinuesThroughToolCallRounds(t *testing.T) {
@@ -528,10 +529,10 @@ func TestCommandCompactCreatesFreshResponseChain(t *testing.T) {
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	recordHistory(historyEntry{Type: "user", Content: "Please fix the rate-limit handling."})
-	recordHistory(historyEntry{Type: "assistant", Content: "Working on it.", ResponseID: "resp-old"})
-	recordHistory(historyEntry{Type: "tool_call", ToolName: "read_file", Arguments: "{\"path\":\"main.go\"}", ResponseID: "resp-old"})
-	recordHistory(historyEntry{Type: "tool_output", ToolName: "read_file", Content: "package main", ResponseID: "resp-old", Status: "ok"})
+	history.Record(history.Entry{Type: "user", Content: "Please fix the rate-limit handling."})
+	history.Record(history.Entry{Type: "assistant", Content: "Working on it.", ResponseID: "resp-old"})
+	history.Record(history.Entry{Type: "tool_call", ToolName: "read_file", Arguments: "{\"path\":\"main.go\"}", ResponseID: "resp-old"})
+	history.Record(history.Entry{Type: "tool_output", ToolName: "read_file", Content: "package main", ResponseID: "resp-old", Status: "ok"})
 
 	var receivedParams []responses.ResponseNewParams
 	create := func(ctx context.Context, params responses.ResponseNewParams) (*responses.Response, error) {
@@ -586,7 +587,7 @@ func TestCommandCompactCreatesFreshResponseChain(t *testing.T) {
 		t.Fatalf("expected seed request to start a fresh chain, got %q", receivedParams[1].PreviousResponseID.Value)
 	}
 
-	latestResponseID, err := loadLatestConversationResponseID()
+	latestResponseID, _, err := history.LatestResumable()
 	if err != nil {
 		t.Fatalf("load latest response ID: %v", err)
 	}
@@ -596,7 +597,7 @@ func TestCommandCompactCreatesFreshResponseChain(t *testing.T) {
 }
 
 func TestShouldAutoCompactConversationUsesLatestTokenUsage(t *testing.T) {
-	entries := []historyEntry{
+	entries := []history.Entry{
 		{Type: "user", Content: "first"},
 		{Type: "assistant", Content: "big", ResponseID: "resp-1", ContextTokens: 90000},
 		{Type: "user", Content: "second"},
@@ -607,7 +608,7 @@ func TestShouldAutoCompactConversationUsesLatestTokenUsage(t *testing.T) {
 		t.Fatal("expected only the latest turn's usage to count")
 	}
 
-	entries = append(entries, historyEntry{Type: "assistant", Content: "bigger", ResponseID: "resp-3", ContextTokens: 60000})
+	entries = append(entries, history.Entry{Type: "assistant", Content: "bigger", ResponseID: "resp-3", ContextTokens: 60000})
 	shouldCompact, reason := shouldAutoCompactConversation(entries, 50000)
 	if !shouldCompact {
 		t.Fatal("expected auto compaction once usage passes the threshold")
@@ -618,9 +619,9 @@ func TestShouldAutoCompactConversationUsesLatestTokenUsage(t *testing.T) {
 }
 
 func TestShouldAutoCompactConversationIgnoresManySmallEntries(t *testing.T) {
-	var entries []historyEntry
+	var entries []history.Entry
 	for i := 0; i < 100; i++ {
-		entries = append(entries, historyEntry{Type: "tool_output", ToolName: "read_dir", Content: "a.txt"})
+		entries = append(entries, history.Entry{Type: "tool_output", ToolName: "read_dir", Content: "a.txt"})
 	}
 
 	if shouldCompact, reason := shouldAutoCompactConversation(entries, 50000); shouldCompact {
@@ -629,7 +630,7 @@ func TestShouldAutoCompactConversationIgnoresManySmallEntries(t *testing.T) {
 }
 
 func TestShouldAutoCompactConversationFallsBackToCharacters(t *testing.T) {
-	entries := []historyEntry{{Type: "user", Content: strings.Repeat("x", 4000)}}
+	entries := []history.Entry{{Type: "user", Content: strings.Repeat("x", 4000)}}
 
 	shouldCompact, reason := shouldAutoCompactConversation(entries, 500)
 	if !shouldCompact {
@@ -641,7 +642,7 @@ func TestShouldAutoCompactConversationFallsBackToCharacters(t *testing.T) {
 }
 
 func TestShouldAutoCompactConversationCountsOutputAfterLatestUsage(t *testing.T) {
-	entries := []historyEntry{
+	entries := []history.Entry{
 		{Type: "user", Content: "first"},
 		{Type: "assistant", Content: "ok", ResponseID: "resp-1", ContextTokens: 50000},
 		{Type: "user", Content: "read everything"},
@@ -649,11 +650,11 @@ func TestShouldAutoCompactConversationCountsOutputAfterLatestUsage(t *testing.T)
 	for i := 0; i < 40; i++ {
 		responseID := fmt.Sprintf("resp-round-%d", i)
 		entries = append(entries,
-			historyEntry{Type: "tool_call", ToolName: "read_file", Arguments: `{"path":"big.txt"}`, ResponseID: responseID, ContextTokens: int64(50000 + i*100)},
-			historyEntry{Type: "tool_output", ToolName: "read_file", Content: strings.Repeat("x", 16000), ResponseID: responseID, Status: "ok"},
+			history.Entry{Type: "tool_call", ToolName: "read_file", Arguments: `{"path":"big.txt"}`, ResponseID: responseID, ContextTokens: int64(50000 + i*100)},
+			history.Entry{Type: "tool_output", ToolName: "read_file", Content: strings.Repeat("x", 16000), ResponseID: responseID, Status: "ok"},
 		)
 	}
-	entries = append(entries, historyEntry{Type: "error", Content: "stopped after 40 tool rounds", Status: "error"})
+	entries = append(entries, history.Entry{Type: "error", Content: "stopped after 40 tool rounds", Status: "error"})
 
 	shouldCompact, reason := shouldAutoCompactConversation(entries, 80000)
 	if shouldCompact {
@@ -672,7 +673,7 @@ func TestShouldAutoCompactConversationCountsOutputAfterLatestUsage(t *testing.T)
 }
 
 func TestShouldAutoCompactConversationCountsEveryToolOutputOfLatestResponse(t *testing.T) {
-	entries := []historyEntry{
+	entries := []history.Entry{
 		{Type: "tool_call", ToolName: "read_file", ResponseID: "resp-1", ContextTokens: 70000},
 		{Type: "tool_output", ToolName: "read_file", Content: strings.Repeat("x", 16000), ResponseID: "resp-1"},
 		{Type: "tool_call", ToolName: "read_file", ResponseID: "resp-1", ContextTokens: 70000},
@@ -690,8 +691,8 @@ func TestMaybeAutoCompactConversationCompactsAndUpdatesResponseID(t *testing.T) 
 	workDir := t.TempDir()
 	chdirForTest(t, workDir)
 
-	recordHistory(historyEntry{Type: "user", Content: "request"})
-	recordHistory(historyEntry{Type: "assistant", Content: "Previous context", ResponseID: "resp-old", ContextTokens: defaultAutoCompactTokens + 1})
+	history.Record(history.Entry{Type: "user", Content: "request"})
+	history.Record(history.Entry{Type: "assistant", Content: "Previous context", ResponseID: "resp-old", ContextTokens: defaultAutoCompactTokens + 1})
 
 	var receivedParams []responses.ResponseNewParams
 	create := func(ctx context.Context, params responses.ResponseNewParams) (*responses.Response, error) {
@@ -738,7 +739,7 @@ func TestMaybeAutoCompactConversationCompactsAndUpdatesResponseID(t *testing.T) 
 		t.Fatalf("expected 2 create calls, got %d", len(receivedParams))
 	}
 
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		t.Fatalf("load conversation history: %v", err)
 	}

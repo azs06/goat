@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/settings"
 	"github.com/azs06/goat/internal/style"
@@ -329,7 +330,7 @@ func (h *agentHost) Spawn(ctx context.Context, req tools.SpawnRequest) (string, 
 		settings := h.settings
 		h.mu.Unlock()
 		var a *subagent.Agent
-		a, err = h.start(req, label, settings, activeConversationID, background)
+		a, err = h.start(req, label, settings, history.ActiveConversationID, background)
 		if err != nil {
 			return "", err
 		}
@@ -355,7 +356,7 @@ func spawnLabel(req tools.SpawnRequest) string {
 // start creates an agent and starts its first turn with settings, under parentConv. At
 // the running limit it fails with limitText.
 func (h *agentHost) start(req tools.SpawnRequest, label string, settings childSettings, parentConv string, background bool) (*subagent.Agent, error) {
-	convID := fmt.Sprintf("%s-sub%d", newConversationID(), h.convSeq.Add(1))
+	convID := fmt.Sprintf("%s-sub%d", history.NewConversationID(), h.convSeq.Add(1))
 	h.mu.Lock()
 	h.pending[convID] = settings
 	h.mu.Unlock()
@@ -738,7 +739,7 @@ func (h *agentHost) takeNotices(show func(string)) []string {
 // inMainLineage reports whether conv is main's current conversation, or an earlier id
 // of it from before a compaction.
 func (h *agentHost) inMainLineage(conv string) bool {
-	if conv == activeConversationID {
+	if conv == history.ActiveConversationID {
 		return true
 	}
 	h.mu.Lock()
@@ -757,7 +758,7 @@ func (h *agentHost) isAdopted(id string) bool {
 // carryLineage records that main's conversation went on from previous under a new id,
 // so the agents spawned under previous keep reporting to it. Called on main.
 func (h *agentHost) carryLineage(previous string) {
-	if h == nil || previous == "" || previous == activeConversationID {
+	if h == nil || previous == "" || previous == history.ActiveConversationID {
 		return
 	}
 	h.mu.Lock()
@@ -857,7 +858,7 @@ func collectAgentNotices(cfg *config) {
 	// The reports go before the next prompt; the history keeps them too, once however
 	// often that prompt is tried, so a summary of the conversation, or its export, has
 	// what the model acted on.
-	recordHistory(historyEntry{Type: "user", Content: strings.Join(taken, "\n\n"), Provider: cfg.model.Provider})
+	history.Record(history.Entry{Type: "user", Content: strings.Join(taken, "\n\n"), Provider: cfg.model.Provider})
 	cfg.agentNotices = append(cfg.agentNotices, taken...)
 }
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/testutil"
 )
 
@@ -57,8 +58,8 @@ func TestFirstMessageListsTheSkills(t *testing.T) {
 func TestSkillCommandSendsTheSkill(t *testing.T) {
 	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("Done.").Stop("end_turn", ""))
 	cfg := seamConfig(t, fake.Provider(true))
-	sessionSaver = func(string, savedSession) error { return nil }
-	t.Cleanup(func() { sessionSaver = writeSessionFile })
+	sessionSaver = func(string, history.Session) error { return nil }
+	t.Cleanup(func() { sessionSaver = history.WriteSession })
 	writeTestSkill(t, filepath.Join(".agents", "skills"), "manual", "description: Only by hand.\ndisable-model-invocation: true\n", "Step one: say SKILL-BODY.")
 
 	testutil.CaptureStdout(t, func() {

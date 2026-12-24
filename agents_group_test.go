@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/subagent"
 	"github.com/azs06/goat/internal/testutil"
 	"github.com/azs06/goat/internal/tools"
@@ -84,11 +85,11 @@ func TestSpawnsOfOneResponseRunAtTheSameTime(t *testing.T) {
 	}
 
 	// Main's history has each call and its output, in order.
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var calls, outputs []historyEntry
+	var calls, outputs []history.Entry
 	for _, e := range entries {
 		if e.ConversationID != "c-main-test" || e.ToolName != tools.SpawnAgent {
 			continue
@@ -180,7 +181,7 @@ func TestSpawnGroupGetsTheLimitErrorWhenOthersHoldTheSlots(t *testing.T) {
 	testutil.WithColor(t, false)
 	fake := newRoutedAnthropic(t, map[string][]string{"[[busy]]": {blockStream}})
 	_, h := agentTestConfig(t, fake, subagent.Config{MaxRunning: 1}, false)
-	busy, err := h.start(tools.SpawnRequest{Prompt: "[[busy]] wait", Mode: tools.AgentModeExplore}, "busy", h.settings, activeConversationID, false)
+	busy, err := h.start(tools.SpawnRequest{Prompt: "[[busy]] wait", Mode: tools.AgentModeExplore}, "busy", h.settings, history.ActiveConversationID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +243,7 @@ func TestInterruptStopsTheWholeSpawnGroup(t *testing.T) {
 		t.Errorf("interrupted foreground agents left %d notices", h.m.NoticeCount())
 	}
 	// The calls after the first say they were interrupted.
-	entries, err := loadConversationHistoryEntries()
+	entries, err := history.Load()
 	if err != nil {
 		t.Fatal(err)
 	}

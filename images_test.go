@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/images"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
@@ -61,7 +62,7 @@ func TestViewImageSendsTheImageInsideTheToolResult(t *testing.T) {
 	}
 
 	// The history counts the image, so the size estimate does.
-	entries, _ := loadConversationHistoryEntries()
+	entries, _ := history.Load()
 	found := false
 	for _, entry := range entries {
 		if entry.Type == "tool_output" && entry.ToolName == "view_image" && entry.Images == 1 {
@@ -123,8 +124,8 @@ func TestPromptImagesGoWithTheMessage(t *testing.T) {
 	chdirForTest(t, workDir)
 	fake := testutil.NewFakeAnthropic(t, testutil.NewSSE("msg_1").Text("A gradient.").Stop("end_turn", ""))
 	cfg := seamConfig(t, fake.Provider(true))
-	sessionSaver = func(string, savedSession) error { return nil }
-	t.Cleanup(func() { sessionSaver = writeSessionFile })
+	sessionSaver = func(string, history.Session) error { return nil }
+	t.Cleanup(func() { sessionSaver = history.WriteSession })
 
 	label, err := attachImage(cfg, testutil.WritePNG(t, "", 10, 10), false)
 	if err != nil || label != "[image 1]" {
@@ -259,8 +260,8 @@ func TestEditorAttachesImages(t *testing.T) {
 }
 
 func TestCompactionCountsImages(t *testing.T) {
-	plain := []historyEntry{{Type: "user", Content: "look"}}
-	withImage := []historyEntry{{Type: "user", Content: "look", Images: 2}}
+	plain := []history.Entry{{Type: "user", Content: "look"}}
+	withImage := []history.Entry{{Type: "user", Content: "look", Images: 2}}
 	if estimateConversationTokens(withImage)-estimateConversationTokens(plain) < 3000 {
 		t.Error("two images should count for about 3,200 tokens")
 	}

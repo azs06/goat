@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/azs06/goat/internal/history"
 	"github.com/azs06/goat/internal/provider"
 	"github.com/azs06/goat/internal/testutil"
 )
@@ -56,7 +57,7 @@ func TestProjectInstructionsGoWithTheFirstMessageOnly(t *testing.T) {
 		t.Errorf("expected later messages without the instructions, got %q", last)
 	}
 
-	entries, _ := loadConversationHistoryEntries()
+	entries, _ := history.Load()
 	if entries[0].Content != "hello" {
 		t.Errorf("expected the history to keep the prompt as typed, got %q", entries[0].Content)
 	}
