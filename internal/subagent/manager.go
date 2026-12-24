@@ -1,6 +1,6 @@
 // Package subagent runs goat's subagents: in-process conversations that do one task
 // for the main agent, each turn on its own goroutine. It knows nothing about models,
-// tools or the terminal; package main injects the turn itself as a Runner.
+// tools or the terminal; the app injects the turn itself as a Runner.
 //
 // Goroutines and leaks. The only goroutines this package starts are turn goroutines,
 // one per running turn, each joined by the manager's WaitGroup, and the short-lived
@@ -112,10 +112,9 @@ const maxNotices = 32
 // noticeCap bounds the notices nobody has taken yet. Main takes them after every tool
 // round and between turns, and in between an agent adds a few (a turn ending, one a
 // message that raced its end continues, and one its queued message starts when a slot
-// frees), while at most MaxLive agents plus
-// the MaxRunning just spawned are live. The cap stays above that, so a report is never
-// dropped, which would also leave its agent free to be evicted unseen; it only guards
-// against a bug piling notices up.
+// frees), while at most MaxLive agents plus the MaxRunning just spawned are live. The cap
+// stays above that, so a report is never dropped, which would also leave its agent free
+// to be evicted unseen; it only guards against a bug piling notices up.
 func (c Config) noticeCap() int {
 	return max(maxNotices, 4*(c.MaxLive+c.MaxRunning))
 }
